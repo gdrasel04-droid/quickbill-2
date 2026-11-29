@@ -1,0 +1,810 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Helper Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+    
+    function incoming() {
+      return request.resource.data;
+    }
+
+    // Inventory Item Validation
+    function isValidInventoryItem(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 300
+        && (!('category' in data) || (data.category is string && data.category.size() <= 100))
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 100))
+        && data.buyPrice is number && data.buyPrice >= 0
+        && data.sellPrice is number && data.sellPrice >= 0
+        && data.stockQuantity is number && data.stockQuantity >= 0
+        && (!('description' in data) || (data.description is string && data.description.size() <= 5000))
+        && (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 200))
+        && (!('imeiList' in data) || (data.imeiList is list && data.imeiList.size() <= 2000))
+        && (!('soldImeiList' in data) || (data.soldImeiList is list && data.soldImeiList.size() <= 5000))
+        && (!('costBatches' in data) || (data.costBatches is list && data.costBatches.size() <= 500))
+        && (!('godownStocks' in data) || data.godownStocks is map)
+        && (!('godownImeis' in data) || data.godownImeis is map);
+    }
+
+    // Invoice Validation
+    function isValidInvoice(data) {
+      return data.id is string && data.id.size() <= 128
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 250))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 100))
+        && data.date is string && data.date.size() <= 100
+        && (!('items' in data) || (data.items is list && data.items.size() <= 1000))
+        && data.subtotal is number && data.subtotal >= 0
+        && data.total is number && data.total >= 0
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 100))
+        && (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 100))
+        && (!('agentId' in data) || (data.agentId is string && data.agentId.size() <= 128))
+        && (!('agentName' in data) || (data.agentName is string && data.agentName.size() <= 200))
+        && (!('agentCommission' in data) || (data.agentCommission is number && data.agentCommission >= 0));
+    }
+
+    // Shop Settings Validation
+    function isValidShopSettings(data) {
+      return data.shopName is string && data.shopName.size() > 0 && data.shopName.size() <= 300
+        && (!('country' in data) || (data.country is string && data.country in ['BH', 'BD']))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 1000))
+        && (!('crNumber' in data) || (data.crNumber is string && data.crNumber.size() <= 100))
+        && (!('tinNumber' in data) || (data.tinNumber is string && data.tinNumber.size() <= 100))
+        && (!('vatAccountNumber' in data) || (data.vatAccountNumber is string && data.vatAccountNumber.size() <= 100))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 50))
+        && (!('defaultTerms' in data) || (data.defaultTerms is string && data.defaultTerms.size() <= 10000))
+        && (!('openingCashBalance' in data) || data.openingCashBalance is number)
+        && (!('openingBankBalance' in data) || data.openingBankBalance is number)
+        && (!('cashBankStartDate' in data) || (data.cashBankStartDate is string && data.cashBankStartDate.size() <= 64))
+        && (!('silentPrintEnabled' in data) || data.silentPrintEnabled is bool)
+        && (!('silentPrinterName' in data) || (data.silentPrinterName is string && data.silentPrinterName.size() <= 200))
+        && (!('barcodePrinterName' in data) || (data.barcodePrinterName is string && data.barcodePrinterName.size() <= 200))
+        && (!('ctrlPPrintFormat' in data) || (data.ctrlPPrintFormat is string && data.ctrlPPrintFormat in ['thermal-80', 'thermal-58', 'a4']))
+        && (!('ctrlPAutoPrintAndWhatsApp' in data) || data.ctrlPAutoPrintAndWhatsApp is bool)
+        && (!('whatsappBackendUrl' in data) || (data.whatsappBackendUrl is string && data.whatsappBackendUrl.size() <= 300));
+    }
+
+    // Expense Validation
+    function isValidExpense(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 300
+        && data.amount is number && data.amount >= 0
+        && data.category is string && data.category.size() <= 100
+        && data.date is string && data.date.size() <= 100
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 64))
+        && (!('bankAccountId' in data) || (data.bankAccountId is string && data.bankAccountId.size() <= 128))
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 200));
+    }
+
+    // Balance Transfer Validation
+    function isValidBalanceTransfer(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.type is string && data.type.size() <= 100
+        && data.amountBhd is number && data.amountBhd >= 0;
+    }
+
+    // Balance Pool Validation
+    function isValidBalancePool(data) {
+      return data.localRechargeBalance is number
+        && data.bdRemittanceBalance is number;
+    }
+
+    // Repair Job Validation
+    function isValidRepairJob(data) {
+      return data.id is string && data.id.size() <= 128
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 200))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 100))
+        && data.deviceModel is string && data.deviceModel.size() > 0 && data.deviceModel.size() <= 200
+        && data.estimatedCost is number && data.estimatedCost >= 0
+        && (!('partsCost' in data) || (data.partsCost is number && data.partsCost >= 0))
+        && (!('serviceCharge' in data) || (data.serviceCharge is number && data.serviceCharge >= 0))
+        && (!('actualCost' in data) || (data.actualCost is number && data.actualCost >= 0))
+        && (!('advancePaid' in data) || (data.advancePaid is number && data.advancePaid >= 0))
+        && (!('dueAmount' in data) || (data.dueAmount is number && data.dueAmount >= 0))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 50))
+        && (!('status' in data) || (data.status is string && data.status.size() <= 50))
+        && (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64))
+        && (!('invoiceId' in data) || (data.invoiceId is string && data.invoiceId.size() <= 128));
+    }
+
+    // Customer Due Validation
+    function isValidCustomerDue(data) {
+      return data.id is string && data.id.size() <= 128
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 200))
+        && data.totalAmount is number && data.totalAmount >= 0;
+    }
+
+    // Purchase Record Validation
+    function isValidPurchase(data) {
+      return data.id is string && data.id.size() <= 128
+        && (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 250))
+        && (!('supplierPhone' in data) || (data.supplierPhone is string && data.supplierPhone.size() <= 100))
+        && (!('supplierInvoiceNo' in data) || (data.supplierInvoiceNo is string && data.supplierInvoiceNo.size() <= 100))
+        && data.date is string && data.date.size() <= 100
+        && (!('items' in data) || (data.items is list && data.items.size() <= 1000))
+        && data.subtotal is number && data.subtotal >= 0
+        && data.totalAmount is number && data.totalAmount >= 0;
+    }
+
+    // Consignment Item Validation
+    function isValidConsignment(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.consignorName is string && data.consignorName.size() > 0 && data.consignorName.size() <= 250
+        && (!('consignorPhone' in data) || (data.consignorPhone is string && data.consignorPhone.size() <= 100))
+        && data.model is string && data.model.size() > 0 && data.model.size() <= 300
+        && data.agreedPayoutPrice is number && data.agreedPayoutPrice >= 0
+        && data.targetSellingPrice is number && data.targetSellingPrice >= 0;
+    }
+
+    // Customer Validation
+    function isValidCustomer(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 250
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100));
+    }
+
+    // Party Supplier Validation
+    function isValidParty(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 250
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100));
+    }
+
+    // Owner Handover Purchase Validation
+    function isValidOwnerHandoverPurchase(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.supplierName is string && data.supplierName.size() > 0 && data.supplierName.size() <= 250
+        && data.amount is number && data.amount >= 0
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && (!('paymentSource' in data) || (data.paymentSource is string && data.paymentSource in ['cash', 'bank']))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1000));
+    }
+
+    // Owner Handover Settlement Record Validation
+    function isValidOwnerHandover(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.fromDate is string && data.fromDate.size() > 0 && data.fromDate.size() <= 64
+        && data.toDate is string && data.toDate.size() > 0 && data.toDate.size() <= 64
+        && data.handoverDate is string && data.handoverDate.size() > 0 && data.handoverDate.size() <= 64
+        && data.totalSale is number && data.totalSale >= 0
+        && data.handoverPurchasesTotal is number && data.handoverPurchasesTotal >= 0
+        && data.netHandoverAmount is number
+        && (!('cashSale' in data) || data.cashSale is number)
+        && (!('bankSale' in data) || data.bankSale is number)
+        && (!('benefitPaySale' in data) || data.benefitPaySale is number)
+        && (!('cardSale' in data) || data.cardSale is number)
+        && (!('bankTransferSale' in data) || data.bankTransferSale is number)
+        && (!('cashPurchasesTotal' in data) || data.cashPurchasesTotal is number)
+        && (!('bankPurchasesTotal' in data) || data.bankPurchasesTotal is number)
+        && (!('cashToBankTransfer' in data) || data.cashToBankTransfer is number)
+        && (!('netCashHandover' in data) || data.netCashHandover is number)
+        && (!('netBankHandover' in data) || data.netBankHandover is number)
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 200))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1000));
+    }
+
+    // Bank Account Validation
+    function isValidBankAccount(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.bankName is string && data.bankName.size() > 0 && data.bankName.size() <= 150
+        && data.accountName is string && data.accountName.size() > 0 && data.accountName.size() <= 200
+        && data.openingBalance is number
+        && data.status is string && data.status in ['active', 'inactive']
+        && (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 100))
+        && (!('iban' in data) || (data.iban is string && data.iban.size() <= 100))
+        && (!('channelTag' in data) || (data.channelTag is string && data.channelTag.size() <= 64))
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Cash & Bank Entry Validation
+    function isValidCashBankEntry(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.entryType is string
+        && data.entryType in ['cash_to_bank', 'bank_to_cash', 'bank_to_bank', 'cash_in', 'cash_out', 'bank_in', 'bank_out']
+        && data.amount is number && data.amount >= 0
+        && (!('bankChannel' in data) || (data.bankChannel is string && data.bankChannel.size() <= 64))
+        && (!('bankAccountId' in data) || (data.bankAccountId is string && data.bankAccountId.size() <= 128))
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 200))
+        && (!('toBankAccountId' in data) || (data.toBankAccountId is string && data.toBankAccountId.size() <= 128))
+        && (!('toBankName' in data) || (data.toBankName is string && data.toBankName.size() <= 200))
+        && (!('referenceNo' in data) || (data.referenceNo is string && data.referenceNo.size() <= 120))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1000));
+    }
+
+    // Agent Hand Cash Handover Validation
+    function isValidAgentHandover(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.agentId is string && data.agentId.size() > 0 && data.agentId.size() <= 128
+        && data.agentName is string && data.agentName.size() > 0 && data.agentName.size() <= 200
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.amount is number && data.amount >= 0
+        && data.destination is string && data.destination in ['cash_drawer', 'bank']
+        && (!('bankAccountId' in data) || (data.bankAccountId is string && data.bankAccountId.size() <= 128))
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 200))
+        && (!('referenceNo' in data) || (data.referenceNo is string && data.referenceNo.size() <= 120))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 1000))
+        && (!('recordedBy' in data) || (data.recordedBy is string && data.recordedBy.size() <= 200));
+    }
+
+    // Field Sale Agent / Staff Validation
+    function isValidFieldAgent(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.status is string && data.status in ['active', 'inactive']
+        && data.joinedDate is string && data.joinedDate.size() > 0 && data.joinedDate.size() <= 64
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 150))
+        && (!('cprOrId' in data) || (data.cprOrId is string && data.cprOrId.size() <= 100))
+        && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 120))
+        && (!('areaOrRoute' in data) || (data.areaOrRoute is string && data.areaOrRoute.size() <= 200))
+        && (!('salaryEnabled' in data) || data.salaryEnabled is bool)
+        && (!('baseSalary' in data) || (data.baseSalary is number && data.baseSalary >= 0))
+        && (!('commissionEnabled' in data) || data.commissionEnabled is bool)
+        && (!('commissionType' in data) || (data.commissionType is string && data.commissionType in ['none', 'percentage', 'fixed_per_sale', 'profit_percentage', 'profit_target']))
+        && (!('commissionRate' in data) || (data.commissionRate is number && data.commissionRate >= 0))
+        && (!('commissionTargetAmount' in data) || (data.commissionTargetAmount is number && data.commissionTargetAmount >= 0))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Used Phone Purchase / Trade-In History Validation
+    function isValidUsedPhonePurchase(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.sellerName is string && data.sellerName.size() > 0 && data.sellerName.size() <= 250
+        && (!('sellerPhone' in data) || (data.sellerPhone is string && data.sellerPhone.size() <= 100))
+        && (!('sellerNidOrPassport' in data) || (data.sellerNidOrPassport is string && data.sellerNidOrPassport.size() <= 150))
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 100))
+        && data.model is string && data.model.size() <= 250
+        && data.imei1 is string && data.imei1.size() <= 100
+        && data.buyPrice is number && data.buyPrice >= 0
+        && (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000));
+    }
+
+    // Customer Advance Deposit History Validation
+    function isValidCustomerAdvance(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.customerName is string && data.customerName.size() > 0 && data.customerName.size() <= 250
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 100))
+        && data.amount is number && data.amount >= 0
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 50))
+        && data.date is string && data.date.size() <= 100
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('receiptNo' in data) || (data.receiptNo is string && data.receiptNo.size() <= 128));
+    }
+
+    // Daily Cash Closing (Z-Closing) Validation
+    function isValidCashClosing(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.closedAt is string && data.closedAt.size() <= 64
+        && data.closedBy is string && data.closedBy.size() <= 200
+        && data.openingCash is number
+        && data.expectedCash is number
+        && data.actualCashCounted is number
+        && data.difference is number
+        && data.status is string && data.status in ['Balanced', 'Excess', 'Shortage']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000));
+    }
+
+    // Godown / Warehouse Validation
+    function isValidGodown(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.status is string && data.status in ['active', 'inactive']
+        && (!('code' in data) || (data.code is string && data.code.size() <= 64))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 300))
+        && (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100))
+        && (!('isDefault' in data) || data.isDefault is bool)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Godown Stock Transfer Record Validation
+    function isValidStockTransfer(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.productId is string && data.productId.size() > 0 && data.productId.size() <= 128
+        && data.productName is string && data.productName.size() > 0 && data.productName.size() <= 300
+        && data.fromLocationId is string && data.fromLocationId.size() > 0 && data.fromLocationId.size() <= 128
+        && data.fromLocationName is string && data.fromLocationName.size() > 0 && data.fromLocationName.size() <= 200
+        && data.toLocationId is string && data.toLocationId.size() > 0 && data.toLocationId.size() <= 128
+        && data.toLocationName is string && data.toLocationName.size() > 0 && data.toLocationName.size() <= 200
+        && data.quantity is number && data.quantity > 0
+        && (!('imeis' in data) || (data.imeis is list && data.imeis.size() <= 2000))
+        && (!('transferType' in data) || (data.transferType is string && data.transferType.size() <= 64))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Post-Dated Cheque (PDC) Register Validation
+    function isValidPdcCheque(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.direction is string && data.direction in ['received', 'issued']
+        && data.chequeNumber is string && data.chequeNumber.size() > 0 && data.chequeNumber.size() <= 100
+        && data.bankName is string && data.bankName.size() > 0 && data.bankName.size() <= 200
+        && data.partyName is string && data.partyName.size() > 0 && data.partyName.size() <= 250
+        && data.amount is number && data.amount >= 0
+        && data.issueDate is string && data.issueDate.size() > 0 && data.issueDate.size() <= 64
+        && data.dueDate is string && data.dueDate.size() > 0 && data.dueDate.size() <= 64
+        && data.status is string && data.status in ['pending', 'cleared', 'bounced', 'cancelled']
+        && (!('partyType' in data) || (data.partyType is string && data.partyType in ['customer', 'supplier', 'other']))
+        && (!('partyId' in data) || (data.partyId is string && data.partyId.size() <= 128))
+        && (!('partyPhone' in data) || (data.partyPhone is string && data.partyPhone.size() <= 100))
+        && (!('targetBankAccountId' in data) || (data.targetBankAccountId is string && data.targetBankAccountId.size() <= 128))
+        && (!('targetBankName' in data) || (data.targetBankName is string && data.targetBankName.size() <= 200))
+        && (!('clearedDate' in data) || (data.clearedDate is string && data.clearedDate.size() <= 64))
+        && (!('referenceType' in data) || (data.referenceType is string && data.referenceType.size() <= 64))
+        && (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Sale Order Validation
+    function isValidSaleOrder(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.orderNumber is string && data.orderNumber.size() > 0 && data.orderNumber.size() <= 100
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.customerName is string && data.customerName.size() > 0 && data.customerName.size() <= 250
+        && data.items is list && data.items.size() <= 500
+        && data.total is number && data.total >= 0
+        && data.status is string && data.status in ['pending', 'confirmed', 'converted', 'cancelled']
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 100))
+        && (!('convertedInvoiceId' in data) || (data.convertedInvoiceId is string && data.convertedInvoiceId.size() <= 128))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Credit & Debit Note Validation
+    function isValidCreditDebitNote(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.noteNumber is string && data.noteNumber.size() > 0 && data.noteNumber.size() <= 100
+        && data.noteType is string && data.noteType in ['credit', 'debit']
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.partyType is string && data.partyType in ['customer', 'supplier']
+        && data.partyName is string && data.partyName.size() > 0 && data.partyName.size() <= 250
+        && data.taxableAmount is number && data.taxableAmount >= 0
+        && data.vatAmount is number && data.vatAmount >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.settlementMode is string && data.settlementMode in ['adjust_due', 'cash', 'bank']
+        && data.status is string && data.status in ['active', 'cancelled']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Party Payment In & Payment Out Validation
+    function isValidPartyPayment(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.voucherNumber is string && data.voucherNumber.size() > 0 && data.voucherNumber.size() <= 100
+        && data.direction is string && data.direction in ['in', 'out']
+        && data.date is string && data.date.size() > 0 && data.date.size() <= 64
+        && data.partyType is string && data.partyType in ['customer', 'supplier']
+        && data.partyName is string && data.partyName.size() > 0 && data.partyName.size() <= 250
+        && data.amount is number && data.amount >= 0
+        && data.paymentMethod is string && data.paymentMethod.size() > 0 && data.paymentMethod.size() <= 64
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    // Multi-Shop Tenant Validation (Up to 10 Isolated Shops)
+    function isValidShopTenant(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.slotNumber is number && data.slotNumber >= 1 && data.slotNumber <= 10
+        && data.shopName is string && data.shopName.size() > 0 && data.shopName.size() <= 250
+        && (!('country' in data) || (data.country is string && data.country in ['BH', 'BD']))
+        && data.ownerEmail is string && data.ownerEmail.size() <= 200
+        && data.status is string && data.status in ['active', 'suspended']
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 500))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 20))
+        && (!('crNumber' in data) || (data.crNumber is string && data.crNumber.size() <= 100))
+        && (!('vatAccountNumber' in data) || (data.vatAccountNumber is string && data.vatAccountNumber.size() <= 100))
+        && (!('tinNumber' in data) || (data.tinNumber is string && data.tinNumber.size() <= 100))
+        && (!('isDefaultRootShop' in data) || data.isDefaultRootShop is bool)
+        && (!('syncMode' in data) || (data.syncMode is string && data.syncMode in ['live', 'economy']))
+        && (!('maxStaffLimit' in data) || data.maxStaffLimit == null || (data.maxStaffLimit is number && data.maxStaffLimit >= 0 && data.maxStaffLimit <= 500))
+        && (!('licenseDays' in data) || data.licenseDays == null || (data.licenseDays is number && data.licenseDays >= 0 && data.licenseDays <= 36500))
+        && (!('licenseStartDate' in data) || data.licenseStartDate == null || (data.licenseStartDate is string && data.licenseStartDate.size() <= 64))
+        && (!('licenseExpiresAt' in data) || data.licenseExpiresAt == null || (data.licenseExpiresAt is string && data.licenseExpiresAt.size() <= 64));
+    }
+
+    // Shop Admin & Staff Account Validation
+    function isValidAppUser(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.shopId is string && data.shopId.size() > 0 && data.shopId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 200
+        && (!('username' in data) || (data.username is string && data.username.size() <= 100))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 100))
+        && (!('firebaseUid' in data) || (data.firebaseUid is string && data.firebaseUid.size() <= 128))
+        && data.roleType is string && data.roleType in ['shop_admin', 'shop_staff']
+        && data.rolePreset is string && data.rolePreset.size() <= 64
+        && (!('roleTitle' in data) || (data.roleTitle is string && data.roleTitle.size() <= 120))
+        && data.allowedTabs is list && data.allowedTabs.size() <= 40
+        && data.permissions is map
+        && data.passwordHash is string && data.passwordHash.size() > 0 && data.passwordHash.size() <= 256
+        && data.status is string && data.status in ['active', 'inactive'];
+    }
+
+    // Default Deny All Catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL MULTI-SHOP REGISTRY & ROLE ACCOUNTS
+    // =========================================================================
+    match /shopTenants/{shopId} {
+      allow read: if true;
+      allow create, update: if isValidId(shopId) && isValidShopTenant(incoming());
+      allow delete: if isValidId(shopId) && shopId != 'bulbul_main';
+    }
+
+    match /appUsers/{userId} {
+      allow read: if true;
+      allow create, update: if isValidId(userId) && isValidAppUser(incoming());
+      allow delete: if isValidId(userId);
+    }
+
+    // =========================================================================
+    // ISOLATED TENANT COLLECTIONS FOR SHOPS 2..10 (`/shops/{shopId}/...`)
+    // =========================================================================
+    match /shops/{shopId}/inventory/{itemId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(itemId) && isValidInventoryItem(incoming());
+      allow delete: if isValidId(shopId) && isValidId(itemId);
+    }
+
+    match /shops/{shopId}/invoices/{invoiceId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if isValidId(shopId) && isValidId(invoiceId);
+    }
+
+    match /shops/{shopId}/purchases/{purchaseId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(purchaseId) && isValidPurchase(incoming());
+      allow delete: if isValidId(shopId) && isValidId(purchaseId);
+    }
+
+    match /shops/{shopId}/settings/{settingsDocId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(settingsDocId) && isValidShopSettings(incoming());
+      allow delete: if isValidId(shopId) && isValidId(settingsDocId);
+    }
+
+    match /shops/{shopId}/expenses/{expenseId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if isValidId(shopId) && isValidId(expenseId);
+    }
+
+    match /shops/{shopId}/balanceTransfers/{transferId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(transferId) && isValidBalanceTransfer(incoming());
+      allow delete: if isValidId(shopId) && isValidId(transferId);
+    }
+
+    match /shops/{shopId}/balancePools/{poolId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(poolId) && isValidBalancePool(incoming());
+      allow delete: if isValidId(shopId) && isValidId(poolId);
+    }
+
+    match /shops/{shopId}/repairs/{repairId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(repairId) && isValidRepairJob(incoming());
+      allow delete: if isValidId(shopId) && isValidId(repairId);
+    }
+
+    match /shops/{shopId}/customerDues/{dueId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(dueId) && isValidCustomerDue(incoming());
+      allow delete: if isValidId(shopId) && isValidId(dueId);
+    }
+
+    match /shops/{shopId}/consignments/{consignmentId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(consignmentId) && isValidConsignment(incoming());
+      allow delete: if isValidId(shopId) && isValidId(consignmentId);
+    }
+
+    match /shops/{shopId}/customers/{customerId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(customerId) && isValidCustomer(incoming());
+      allow delete: if isValidId(shopId) && isValidId(customerId);
+    }
+
+    match /shops/{shopId}/parties/{partyId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(partyId) && isValidParty(incoming());
+      allow delete: if isValidId(shopId) && isValidId(partyId);
+    }
+
+    match /shops/{shopId}/ownerHandoverPurchases/{purchaseId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
+      allow delete: if isValidId(shopId) && isValidId(purchaseId);
+    }
+
+    match /shops/{shopId}/ownerHandovers/{handoverId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(handoverId) && isValidOwnerHandover(incoming());
+      allow delete: if isValidId(shopId) && isValidId(handoverId);
+    }
+
+    match /shops/{shopId}/cashBankEntries/{entryId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(entryId) && isValidCashBankEntry(incoming());
+      allow delete: if isValidId(shopId) && isValidId(entryId);
+    }
+
+    match /shops/{shopId}/bankAccounts/{accountId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(accountId) && isValidBankAccount(incoming());
+      allow delete: if isValidId(shopId) && isValidId(accountId);
+    }
+
+    match /shops/{shopId}/fieldAgents/{agentId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(agentId) && isValidFieldAgent(incoming());
+      allow delete: if isValidId(shopId) && isValidId(agentId);
+    }
+
+    match /shops/{shopId}/agentHandovers/{handoverId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(handoverId) && isValidAgentHandover(incoming());
+      allow delete: if isValidId(shopId) && isValidId(handoverId);
+    }
+
+    match /shops/{shopId}/usedPhones/{phoneId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
+      allow delete: if isValidId(shopId) && isValidId(phoneId);
+    }
+
+    match /shops/{shopId}/customerAdvances/{advanceId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(advanceId) && isValidCustomerAdvance(incoming());
+      allow delete: if isValidId(shopId) && isValidId(advanceId);
+    }
+
+    match /shops/{shopId}/cashClosings/{closingId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(closingId) && isValidCashClosing(incoming());
+      allow delete: if isValidId(shopId) && isValidId(closingId);
+    }
+
+    match /shops/{shopId}/godowns/{godownId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(godownId) && isValidGodown(incoming());
+      allow delete: if isValidId(shopId) && isValidId(godownId);
+    }
+
+    match /shops/{shopId}/stockTransfers/{transferId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(transferId) && isValidStockTransfer(incoming());
+      allow delete: if isValidId(shopId) && isValidId(transferId);
+    }
+
+    match /shops/{shopId}/pdcCheques/{chequeId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(chequeId) && isValidPdcCheque(incoming());
+      allow delete: if isValidId(shopId) && isValidId(chequeId);
+    }
+
+    match /shops/{shopId}/saleOrders/{orderId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(orderId) && isValidSaleOrder(incoming());
+      allow delete: if isValidId(shopId) && isValidId(orderId);
+    }
+
+    match /shops/{shopId}/creditDebitNotes/{noteId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(noteId) && isValidCreditDebitNote(incoming());
+      allow delete: if isValidId(shopId) && isValidId(noteId);
+    }
+
+    match /shops/{shopId}/partyPayments/{paymentId} {
+      allow read: if isValidId(shopId);
+      allow create, update: if isValidId(shopId) && isValidId(paymentId) && isValidPartyPayment(incoming());
+      allow delete: if isValidId(shopId) && isValidId(paymentId);
+    }
+
+    // =========================================================================
+    // SHOP 1 PRIMARY COLLECTIONS (Existing Live Records Preserved Untouched)
+    // =========================================================================
+    // Inventory Collection
+    match /inventory/{itemId} {
+      allow read: if true;
+      allow create, update: if isValidId(itemId) && isValidInventoryItem(incoming());
+      allow delete: if isValidId(itemId);
+    }
+
+    // Invoices Collection
+    match /invoices/{invoiceId} {
+      allow read: if true;
+      allow create, update: if isValidId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if isValidId(invoiceId);
+    }
+
+    // Purchases Collection
+    match /purchases/{purchaseId} {
+      allow read: if true;
+      allow create, update: if isValidId(purchaseId) && isValidPurchase(incoming());
+      allow delete: if isValidId(purchaseId);
+    }
+
+    // Settings Collection
+    match /settings/{settingsDocId} {
+      allow read: if true;
+      allow write: if isValidId(settingsDocId) && isValidShopSettings(incoming());
+    }
+
+    // Expenses Collection
+    match /expenses/{expenseId} {
+      allow read: if true;
+      allow create, update: if isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if isValidId(expenseId);
+    }
+
+    // Balance Transfers Collection
+    match /balanceTransfers/{transferId} {
+      allow read: if true;
+      allow create, update: if isValidId(transferId) && isValidBalanceTransfer(incoming());
+      allow delete: if isValidId(transferId);
+    }
+
+    // Balance Pools Collection
+    match /balancePools/{poolId} {
+      allow read: if true;
+      allow write: if isValidId(poolId) && isValidBalancePool(incoming());
+    }
+
+    // Repair Jobs Collection
+    match /repairs/{repairId} {
+      allow read: if true;
+      allow create, update: if isValidId(repairId) && isValidRepairJob(incoming());
+      allow delete: if isValidId(repairId);
+    }
+
+    // Customer Dues Collection
+    match /customerDues/{dueId} {
+      allow read: if true;
+      allow create, update: if isValidId(dueId) && isValidCustomerDue(incoming());
+      allow delete: if isValidId(dueId);
+    }
+
+    // Consignments Collection
+    match /consignments/{consignmentId} {
+      allow read: if true;
+      allow create, update: if isValidId(consignmentId) && isValidConsignment(incoming());
+      allow delete: if isValidId(consignmentId);
+    }
+
+    // Customers Collection
+    match /customers/{customerId} {
+      allow read: if true;
+      allow create, update: if isValidId(customerId) && isValidCustomer(incoming());
+      allow delete: if isValidId(customerId);
+    }
+
+    // Parties Collection
+    match /parties/{partyId} {
+      allow read: if true;
+      allow create, update: if isValidId(partyId) && isValidParty(incoming());
+      allow delete: if isValidId(partyId);
+    }
+
+    // Owner Handover Purchases Collection
+    match /ownerHandoverPurchases/{purchaseId} {
+      allow read: if true;
+      allow create, update: if isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
+      allow delete: if isValidId(purchaseId);
+    }
+
+    // Owner Handovers Collection
+    match /ownerHandovers/{handoverId} {
+      allow read: if true;
+      allow create, update: if isValidId(handoverId) && isValidOwnerHandover(incoming());
+      allow delete: if isValidId(handoverId);
+    }
+
+    // Cash & Bank Entries Collection
+    match /cashBankEntries/{entryId} {
+      allow read: if true;
+      allow create, update: if isValidId(entryId) && isValidCashBankEntry(incoming());
+      allow delete: if isValidId(entryId);
+    }
+
+    // Bank Accounts Collection
+    match /bankAccounts/{accountId} {
+      allow read: if true;
+      allow create, update: if isValidId(accountId) && isValidBankAccount(incoming());
+      allow delete: if isValidId(accountId);
+    }
+
+    // Field Sale Agents Collection
+    match /fieldAgents/{agentId} {
+      allow read: if true;
+      allow create, update: if isValidId(agentId) && isValidFieldAgent(incoming());
+      allow delete: if isValidId(agentId);
+    }
+
+    // Field Agent Handover History Collection
+    match /agentHandovers/{handoverId} {
+      allow read: if true;
+      allow create, update: if isValidId(handoverId) && isValidAgentHandover(incoming());
+      allow delete: if isValidId(handoverId);
+    }
+
+    // Used Phone Purchases / Trade-In History Collection
+    match /usedPhones/{phoneId} {
+      allow read: if true;
+      allow create, update: if isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
+      allow delete: if isValidId(phoneId);
+    }
+
+    // Customer Advance Deposits History Collection
+    match /customerAdvances/{advanceId} {
+      allow read: if true;
+      allow create, update: if isValidId(advanceId) && isValidCustomerAdvance(incoming());
+      allow delete: if isValidId(advanceId);
+    }
+
+    // Daily Cash Closings (Z-Closing) Collection
+    match /cashClosings/{closingId} {
+      allow read: if true;
+      allow create, update: if isValidId(closingId) && isValidCashClosing(incoming());
+      allow delete: if isValidId(closingId);
+    }
+
+    // Multi-Godown Locations Collection
+    match /godowns/{godownId} {
+      allow read: if true;
+      allow create, update: if isValidId(godownId) && isValidGodown(incoming());
+      allow delete: if isValidId(godownId);
+    }
+
+    // Godown Stock Transfers History Collection
+    match /stockTransfers/{transferId} {
+      allow read: if true;
+      allow create, update: if isValidId(transferId) && isValidStockTransfer(incoming());
+      allow delete: if isValidId(transferId);
+    }
+
+    // Post-Dated Cheques (PDC) Register Collection
+    match /pdcCheques/{chequeId} {
+      allow read: if true;
+      allow create, update: if isValidId(chequeId) && isValidPdcCheque(incoming());
+      allow delete: if isValidId(chequeId);
+    }
+
+    // Sale Orders Collection
+    match /saleOrders/{orderId} {
+      allow read: if true;
+      allow create, update: if isValidId(orderId) && isValidSaleOrder(incoming());
+      allow delete: if isValidId(orderId);
+    }
+
+    // Credit & Debit Notes Collection
+    match /creditDebitNotes/{noteId} {
+      allow read: if true;
+      allow create, update: if isValidId(noteId) && isValidCreditDebitNote(incoming());
+      allow delete: if isValidId(noteId);
+    }
+
+    // Party Payment In & Payment Out Collection
+    match /partyPayments/{paymentId} {
+      allow read: if true;
+      allow create, update: if isValidId(paymentId) && isValidPartyPayment(incoming());
+      allow delete: if isValidId(paymentId);
+    }
+
+    // Test connectivity document
+    match /test/{testId} {
+      allow read, write: if isValidId(testId);
+    }
+  }
+}

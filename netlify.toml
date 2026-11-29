@@ -1,0 +1,72 @@
+[build]
+  publish = "dist"
+  command = "npm run build"
+
+[functions]
+  directory = "netlify/functions"
+
+# 1. Route API OCR calls to native Netlify serverless function
+[[redirects]]
+  from = "/api/parse-bill"
+  to = "/.netlify/functions/parse-bill"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/parse-bill"
+  to = "/.netlify/functions/parse-bill"
+  status = 200
+  force = true
+
+# 2. SPA client-side routing fallback
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# 3. Global CORS headers for Nativefier desktop apps & web wrappers
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Access-Control-Allow-Origin = "*"
+    Access-Control-Allow-Methods = "GET, POST, PUT, DELETE, OPTIONS, HEAD"
+    Access-Control-Allow-Headers = "Content-Type, Authorization, X-Requested-With, Origin, Accept, Accept-Encoding"
+    Access-Control-Max-Age = "86400"
+
+# 4. Prevent stale Service Worker, Manifest, HTML shell & App Logo caching on Netlify updates
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/manifest.json"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/version.json"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+    Pragma = "no-cache"
+    Expires = "0"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/quick-bill-logo.png"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/pwa-*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/apple-touch-icon.png"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

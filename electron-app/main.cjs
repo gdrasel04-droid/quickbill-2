@@ -1,0 +1,879 @@
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createWhatsAppDesktopService } = require('./wa-service.cjs');
+
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require('electron-updater'));
+} catch {
+  autoUpdater = null;
+}
+
+const SUPER_ADMIN_EMAIL = 'quickbill202@gmail.com';
+let mainWindow = null;
+let waService = null;
+let isSuperAdminSession = false;
+let lastUrlLoadFailed = false;
+let currentTargetOrigin = '';
+let updaterInitialized = false;
+let desktopUpdateTimer = null;
+
+function sanitizeShopUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+function getLocalBundleConfig() {
+  try {
+    const cfgPath = path.join(__dirname, 'config.json');
+    if (fs.existsSync(cfgPath)) {
+      return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    }
+  } catch {
+    // ignore
+  }
+  return { appUrl: '', whatsappPort: 3777 };
+}
+
+function getUserConfigPath() {
+  return path.join(app.getPath('userData'), 'quickbill-desktop-config.json');
+}
+
+function readSavedShopUrl() {
+  try {
+    const p = getUserConfigPath();
+    if (fs.existsSync(p)) {
+      const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+      return sanitizeShopUrl(data?.appUrl);
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function writeSavedShopUrl(url) {
+  const clean = sanitizeShopUrl(url);
+  if (!clean) {
+    throw new Error('Please enter a valid http:// or https:// URL.');
+  }
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  fs.writeFileSync(
+    getUserConfigPath(),
+    JSON.stringify({ appUrl: clean, updatedAt: new Date().toISOString() }, null, 2),
+    'utf8'
+  );
+  return clean;
+}
+
+function resolveInitialUrl() {
+  // 1. CLI arg: --url=https://... or positional https://...
+  for (const arg of process.argv.slice(1)) {
+    if (arg.startsWith('--url=')) {
+      const u = sanitizeShopUrl(arg.slice(6));
+      if (u) return u;
+    } else if (/^https?:\/\//i.test(arg)) {
+      const u = sanitizeShopUrl(arg);
+      if (u) return u;
+    }
+  }
+  // 2. Environment variable
+  const envUrl = sanitizeShopUrl(process.env.QUICKBILL_URL);
+  if (envUrl) return envUrl;
+  // 3. Previously remembered user URL
+  const saved = readSavedShopUrl();
+  if (saved) return saved;
+  // 4. Local config.json defaultUrl
+  const localCfg = getLocalBundleConfig();
+  return sanitizeShopUrl(localCfg.appUrl);
+}
+
+function buildUrlSetupHtml(currentUrl = '') {
+  const safeCurrent = String(currentUrl || '').replace(/"/g, '&quot;');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Quick BILL POS — Desktop Setup</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #0f172a, #1e3a8a); color: #0f172a; padding: 24px; }
+    .card { width: 100%; max-width: 520px; background: #ffffff; border-radius: 18px; padding: 28px; box-shadow: 0 24px 60px rgba(0,0,0,0.35); }
+    h1 { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #0f172a; }
+    p { margin: 0 0 18px; font-size: 13px; color: #475569; line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
+    input { width: 100%; padding: 12px 14px; font-size: 13px; border: 2px solid #cbd5e1; border-radius: 10px; outline: none; font-family: monospace; }
+    input:focus { border-color: #2563eb; }
+    button { margin-top: 14px; width: 100%; padding: 12px; border: none; border-radius: 10px; background: #059669; color: #fff; font-size: 14px; font-weight: 800; cursor: pointer; }
+    button:hover { background: #047857; }
+    .err { margin-top: 10px; color: #be123c; font-size: 12px; font-weight: 700; display: none; }
+    .note { margin-top: 16px; padding: 10px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; font-size: 11.5px; color: #065f46; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Quick BILL POS — PC Desktop Launcher</h1>
+    <p>Enter your Netlify app URL once below. From the next launch onward, the desktop app will open your POS directly with Silent Thermal Print &amp; 1-Way WhatsApp enabled.</p>
+    <label for="shopUrl">Netlify App URL (https://...)</label>
+    <input id="shopUrl" type="url" placeholder="https://your-shop-name.netlify.app" value="${safeCurrent}" autofocus />
+    <button id="launchBtn">Save &amp; Launch POS App</button>
+    <div id="err" class="err"></div>
+    <div class="note">
+      ✓ Silent Thermal Print Bridge Active<br/>
+      ✓ 1-Way Send-Only WhatsApp Local Engine Active (Port 3777)
+    </div>
+  </div>
+  <script>
+    const input = document.getElementById('shopUrl');
+    const btn = document.getElementById('launchBtn');
+    const errEl = document.getElementById('err');
+    async function submit() {
+      errEl.style.display = 'none';
+      const val = (input.value || '').trim();
+      try {
+        const res = await window.electronAPI.setShopUrl(val);
+        if (!res || !res.ok) {
+          errEl.textContent = (res && res.error) || 'Invalid URL. Must start with https:// or http://';
+          errEl.style.display = 'block';
+        }
+      } catch (e) {
+        errEl.textContent = e.message || 'Failed to save URL';
+        errEl.style.display = 'block';
+      }
+    }
+    btn.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+  </script>
+</body>
+</html>`;
+}
+
+function canEditShopUrl() {
+  const saved = readSavedShopUrl();
+  if (!saved) return true;
+  if (lastUrlLoadFailed) return true;
+  return isSuperAdminSession;
+}
+
+function sendDesktopUpdateStatus(payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('quickbill:update-status', payload);
+  } catch {
+    // ignore
+  }
+}
+
+function hasPackagedUpdateFeed() {
+  try {
+    return (
+      Boolean(autoUpdater) &&
+      app.isPackaged &&
+      fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function initDesktopAutoUpdater() {
+  if (updaterInitialized || !hasPackagedUpdateFeed()) return;
+  updaterInitialized = true;
+  try {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    autoUpdater.on('checking-for-update', () => {
+      sendDesktopUpdateStatus({ status: 'checking' });
+    });
+    autoUpdater.on('update-available', (info) => {
+      sendDesktopUpdateStatus({
+        status: 'available',
+        version: info?.version ? String(info.version) : undefined,
+      });
+    });
+    autoUpdater.on('update-not-available', () => {
+      sendDesktopUpdateStatus({
+        status: 'not-available',
+        version: app.getVersion(),
+      });
+    });
+    autoUpdater.on('download-progress', (progress) => {
+      sendDesktopUpdateStatus({
+        status: 'downloading',
+        percent: Math.max(0, Math.min(100, Math.round(Number(progress?.percent) || 0))),
+      });
+    });
+    autoUpdater.on('update-downloaded', (info) => {
+      sendDesktopUpdateStatus({
+        status: 'downloaded',
+        version: info?.version ? String(info.version) : undefined,
+      });
+    });
+    autoUpdater.on('error', (err) => {
+      sendDesktopUpdateStatus({
+        status: 'error',
+        message: err?.message || 'Update check skipped.',
+      });
+    });
+  } catch {
+    updaterInitialized = false;
+  }
+}
+
+async function checkDesktopUpdates(interactive = false) {
+  if (!hasPackagedUpdateFeed()) {
+    if (interactive && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Desktop Auto-Update',
+        message:
+          'Web UI updates automatically inside the app whenever Netlify deploys. Desktop (.exe) GitHub auto-update activates when installed from a GitHub Release installer.',
+      });
+    }
+    return { ok: false, reason: 'not-packaged-or-no-feed' };
+  }
+  initDesktopAutoUpdater();
+  try {
+    const res = await autoUpdater.checkForUpdates();
+    if (
+      interactive &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      (!res?.updateInfo?.version || res.updateInfo.version === app.getVersion())
+    ) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Quick BILL POS — Up to Date',
+        message: `Desktop App is already on the latest version (v${app.getVersion()}).`,
+      });
+    }
+    return { ok: true, version: res?.updateInfo?.version || app.getVersion() };
+  } catch (err) {
+    if (interactive && mainWindow && !mainWindow.isDestroyed()) {
+      void dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Update Check Failed',
+        message: err?.message || 'Could not reach GitHub Releases right now.',
+      });
+    }
+    return { ok: false, error: err?.message || 'Update check failed.' };
+  }
+}
+
+async function openTargetInMainWindow(targetUrl) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (targetUrl) {
+    try {
+      currentTargetOrigin = new URL(targetUrl).origin;
+    } catch {
+      currentTargetOrigin = '';
+    }
+    lastUrlLoadFailed = false;
+    await mainWindow.loadURL(targetUrl);
+  } else {
+    currentTargetOrigin = '';
+    await mainWindow.loadURL(
+      'data:text/html;charset=utf-8,' + encodeURIComponent(buildUrlSetupHtml(readSavedShopUrl()))
+    );
+  }
+  buildAppMenu();
+}
+
+function buildAppMenu() {
+  const canChangeUrl = canEditShopUrl();
+  const template = [
+    {
+      label: 'Shop App',
+      submenu: [
+        {
+          label: 'Reload POS (F5)',
+          accelerator: 'F5',
+          click: () => mainWindow && mainWindow.webContents.reload(),
+        },
+        {
+          label: 'Hard Reload (Ctrl+Shift+R)',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: async () => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            try {
+              await mainWindow.webContents.session.clearCache();
+            } catch {
+              // ignore
+            }
+            mainWindow.webContents.reloadIgnoringCache();
+          },
+        },
+        {
+          label: canChangeUrl
+            ? 'Change Netlify / Shop URL'
+            : 'Change Netlify / Shop URL (Super Admin Only)',
+          enabled: canChangeUrl,
+          click: () => {
+            if (!mainWindow || !canEditShopUrl()) return;
+            void mainWindow.loadURL(
+              'data:text/html;charset=utf-8,' +
+                encodeURIComponent(buildUrlSetupHtml(readSavedShopUrl()))
+            );
+          },
+        },
+        {
+          label: 'Check Desktop App Updates',
+          click: () => {
+            void checkDesktopUpdates(true);
+          },
+        },
+        { type: 'separator' },
+        { role: 'quit', label: 'Exit Quick BILL POS' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        {
+          label: 'Developer Tools',
+          accelerator: 'F12',
+          click: () => mainWindow && mainWindow.webContents.toggleDevTools(),
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function createWindow() {
+  const localCfg = getLocalBundleConfig();
+  const waPort = Number(localCfg.whatsappPort) || 3777;
+  process.env.QUICKBILL_WA_PORT = String(waPort);
+
+  const sessionsDir = path.join(app.getPath('userData'), 'wa-sessions');
+  waService = createWhatsAppDesktopService(sessionsDir, waPort);
+  await waService.start();
+
+  mainWindow = new BrowserWindow({
+    width: 1366,
+    height: 820,
+    minWidth: 1024,
+    minHeight: 680,
+    title: 'Quick BILL POS',
+    autoHideMenuBar: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  buildAppMenu();
+
+  mainWindow.webContents.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
+    if (!isMainFrame) return;
+    try {
+      const nextOrigin = /^https?:\/\//i.test(url) ? new URL(url).origin : '';
+      if (nextOrigin !== currentTargetOrigin) {
+        if (isSuperAdminSession) {
+          isSuperAdminSession = false;
+          buildAppMenu();
+        }
+      }
+    } catch {
+      if (isSuperAdminSession) {
+        isSuperAdminSession = false;
+        buildAppMenu();
+      }
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (/^https?:\/\//i.test(validatedURL || '')) {
+      lastUrlLoadFailed = true;
+      buildAppMenu();
+    }
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    const loadedUrl = mainWindow?.webContents?.getURL() || '';
+    if (/^https?:\/\//i.test(loadedUrl) && lastUrlLoadFailed) {
+      lastUrlLoadFailed = false;
+      buildAppMenu();
+    }
+  });
+
+  // Keep external WhatsApp Web / external http(s) links opening safely in OS browser if clicked
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  const initialUrl = resolveInitialUrl();
+  await openTargetInMainWindow(initialUrl);
+
+  if (hasPackagedUpdateFeed()) {
+    initDesktopAutoUpdater();
+    setTimeout(() => {
+      void checkDesktopUpdates(false);
+    }, 12000);
+    desktopUpdateTimer = setInterval(() => {
+      void checkDesktopUpdates(false);
+    }, 4 * 60 * 60 * 1000);
+  }
+}
+
+ipcMain.handle('quickbill:set-auth-role', (_event, payload) => {
+  const email = String(payload?.email || '').trim().toLowerCase();
+  const requestedSuperAdmin = Boolean(payload?.isSuperAdmin);
+  const nextSuperAdmin = requestedSuperAdmin && email === SUPER_ADMIN_EMAIL;
+  if (isSuperAdminSession !== nextSuperAdmin) {
+    isSuperAdminSession = nextSuperAdmin;
+    buildAppMenu();
+  }
+  return { ok: true, isSuperAdmin: isSuperAdminSession };
+});
+
+ipcMain.handle('quickbill:reload-ignore-cache', async () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false };
+  try {
+    await mainWindow.webContents.session.clearCache();
+  } catch {
+    // ignore
+  }
+  mainWindow.webContents.reloadIgnoringCache();
+  return { ok: true };
+});
+
+ipcMain.handle('quickbill:check-desktop-updates', async () => {
+  return checkDesktopUpdates(false);
+});
+
+ipcMain.handle('quickbill:install-desktop-update', () => {
+  if (autoUpdater && hasPackagedUpdateFeed()) {
+    setImmediate(() => {
+      autoUpdater.quitAndInstall();
+    });
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
+ipcMain.handle('quickbill:set-shop-url', async (_event, rawUrl) => {
+  if (!canEditShopUrl()) {
+    return {
+      ok: false,
+      error: 'Locked: Only Super Admin (quickbill202@gmail.com) can change the Netlify / Shop URL.',
+    };
+  }
+  try {
+    const clean = writeSavedShopUrl(rawUrl);
+    await openTargetInMainWindow(clean);
+    return { ok: true, url: clean };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Invalid URL.' };
+  }
+});
+
+ipcMain.handle('quickbill:get-printers', async () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return [];
+  try {
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return printers.map((p) => ({
+      name: p.name,
+      displayName: p.displayName || p.name,
+      description: p.description || '',
+      isDefault: Boolean(p.isDefault),
+    }));
+  } catch {
+    return [];
+  }
+});
+
+const BARCODE_PRINTER_RE =
+  /(\bzebra\b|zdesigner|\bzd\d*\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|godex|argox|\bsato\b|brother\s*ql|dymo)/i;
+const THERMAL_RECEIPT_RE =
+  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|80mm|58mm|epson\s*tm|\btm-t\d*\b|bixolon|star\s*tsp|sewoo|rp80|gp-)/i;
+const VIRTUAL_PDF_RE =
+  /(microsoft\s+print\s+to\s+pdf|onenote|fax|xps\s+document\s+writer|adobe\s+pdf|foxit\s+pdf|cutepdf|pdfcreator|send\s+to\s+onenote)/i;
+
+function classifyElectronPrinter(p) {
+  const txt = `${p.name || ''} ${p.displayName || ''} ${p.description || ''}`.trim();
+  if (BARCODE_PRINTER_RE.test(txt)) return 'barcode';
+  if (THERMAL_RECEIPT_RE.test(txt)) return 'thermal';
+  if (VIRTUAL_PDF_RE.test(txt)) return 'virtual';
+  return 'a4';
+}
+
+function resolveElectronDeviceName(printers, requestedName, role) {
+  const cleanReq = String(requestedName || '').trim().toLowerCase();
+  if (cleanReq) {
+    const exact = printers.find(
+      (p) =>
+        String(p.name || '').trim().toLowerCase() === cleanReq ||
+        String(p.displayName || '').trim().toLowerCase() === cleanReq
+    );
+    if (exact) return { deviceName: exact.name };
+
+    const fuzzy = printers.find((p) =>
+      `${p.name || ''} ${p.displayName || ''}`.toLowerCase().includes(cleanReq)
+    );
+    if (fuzzy) return { deviceName: fuzzy.name };
+  }
+
+  const targetRole = role || 'receipt';
+
+  if (targetRole === 'barcode') {
+    const barcodes = printers.filter((p) => classifyElectronPrinter(p) === 'barcode');
+    if (barcodes.length > 0) {
+      const def = barcodes.find((p) => p.isDefault) || barcodes[0];
+      return { deviceName: def.name };
+    }
+    return {
+      error: 'No Barcode label printer found (e.g. ZDesigner ZD220 / Zebra / TSC).',
+    };
+  }
+
+  if (targetRole === 'a4') {
+    const standards = printers.filter((p) => classifyElectronPrinter(p) === 'a4');
+    if (standards.length > 0) {
+      const def = standards.find((p) => p.isDefault) || standards[0];
+      return { deviceName: def.name };
+    }
+    const nonSpecial = printers.filter((p) => {
+      const c = classifyElectronPrinter(p);
+      return c !== 'barcode' && c !== 'thermal';
+    });
+    if (nonSpecial.length > 0) {
+      const def = nonSpecial.find((p) => p.isDefault) || nonSpecial[0];
+      return { deviceName: def.name };
+    }
+    return { error: 'No A4 printer available on this PC.' };
+  }
+
+  // targetRole === 'receipt': NEVER route to a Barcode printer even if it's Windows Default
+  const thermals = printers.filter((p) => classifyElectronPrinter(p) === 'thermal');
+  if (thermals.length > 0) {
+    const def = thermals.find((p) => p.isDefault) || thermals[0];
+    return { deviceName: def.name };
+  }
+
+  const def = printers.find((p) => p.isDefault);
+  if (def && classifyElectronPrinter(def) !== 'barcode' && classifyElectronPrinter(def) !== 'virtual') {
+    return { deviceName: def.name };
+  }
+
+  const physicalNonBarcode = printers.find((p) => {
+    const c = classifyElectronPrinter(p);
+    return c !== 'barcode' && c !== 'virtual';
+  });
+  if (physicalNonBarcode) {
+    return { deviceName: physicalNonBarcode.name };
+  }
+
+  return {
+    error: 'No Thermal Receipt printer found (skipped Windows Barcode printer).',
+  };
+}
+
+function injectBaseHref(html, baseUrl) {
+  const safeBase = sanitizeShopUrl(baseUrl);
+  if (!safeBase || /<base\s/i.test(html)) return html;
+  const escapedBase = safeBase.replace(/"/g, '&quot;');
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head([^>]*)>/i, `<head$1><base href="${escapedBase}" />`);
+  }
+  return `<base href="${escapedBase}" />` + html;
+}
+
+ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
+  if (!payload || typeof payload.html !== 'string') {
+    return { success: false, error: 'Missing print HTML payload.' };
+  }
+
+  const isA4 = payload.paperWidth === 'a4';
+  const winWidthPx = isA4 ? 794 : 380;
+  let targetBounds = { x: 0, y: 0 };
+  try {
+    targetBounds = screen.getPrimaryDisplay().bounds || { x: 0, y: 0 };
+  } catch {
+    targetBounds = { x: 0, y: 0 };
+  }
+
+  const printWin = new BrowserWindow({
+    show: false,
+    x: targetBounds.x || 0,
+    y: targetBounds.y || 0,
+    width: winWidthPx,
+    height: 900,
+    frame: false,
+    transparent: false,
+    skipTaskbar: true,
+    focusable: false,
+    opacity: 0,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      offscreen: false,
+      backgroundThrottling: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  try {
+    printWin.setIgnoreMouseEvents(true);
+  } catch {
+    // ignore
+  }
+
+  let tmpHtmlPath = null;
+  const safeDestroy = () => {
+    try {
+      if (!printWin.isDestroyed()) printWin.destroy();
+    } catch {
+      // ignore
+    }
+    if (tmpHtmlPath) {
+      try {
+        if (fs.existsSync(tmpHtmlPath)) fs.unlinkSync(tmpHtmlPath);
+      } catch {
+        // ignore
+      }
+      tmpHtmlPath = null;
+    }
+  };
+
+  try {
+    const printers = await mainWindow.webContents.getPrintersAsync().catch(() => []);
+    if (!Array.isArray(printers) || printers.length === 0) {
+      safeDestroy();
+      return { success: false, error: 'No printers installed on this Windows PC.' };
+    }
+
+    const resolvedPrinter = resolveElectronDeviceName(
+      printers,
+      payload.printerName,
+      payload.printerRole ||
+        (payload.paperWidth === 'barcode' ? 'barcode' : payload.paperWidth === 'a4' ? 'a4' : 'receipt')
+    );
+    if (!resolvedPrinter.deviceName) {
+      safeDestroy();
+      return {
+        success: false,
+        error: resolvedPrinter.error || 'Target silent printer not found.',
+      };
+    }
+    const deviceName = resolvedPrinter.deviceName;
+
+    const htmlWithBase = injectBaseHref(payload.html, payload.baseUrl);
+    tmpHtmlPath = path.join(
+      os.tmpdir(),
+      `quickbill-print-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.html`
+    );
+    fs.writeFileSync(tmpHtmlPath, htmlWithBase, 'utf8');
+
+    await new Promise((resolve, reject) => {
+      const loadTimer = setTimeout(() => resolve(), 3500);
+      printWin.webContents.once('did-finish-load', () => {
+        clearTimeout(loadTimer);
+        resolve();
+      });
+      printWin.webContents.once('did-fail-load', (_ev, _code, desc) => {
+        clearTimeout(loadTimer);
+        reject(new Error(desc || 'Failed to load receipt document.'));
+      });
+      void printWin.loadFile(tmpHtmlPath);
+    });
+
+    // Wait briefly for inline/external logo images & compute content height without rAF throttling
+    const docMetrics = await printWin.webContents
+      .executeJavaScript(
+        `new Promise((res) => {
+          const finish = () => {
+            const h = Math.max(
+              document.body ? document.body.scrollHeight : 0,
+              document.documentElement ? document.documentElement.scrollHeight : 0,
+              320
+            );
+            setTimeout(() => res({ scrollHeight: h }), 60);
+          };
+          const imgs = Array.from(document.images || []);
+          const pending = imgs.filter((i) => !i.complete);
+          if (pending.length === 0) return finish();
+          const t = setTimeout(finish, 900);
+          Promise.all(pending.map((i) => new Promise((r) => {
+            i.addEventListener('load', r, { once: true });
+            i.addEventListener('error', r, { once: true });
+          }))).then(() => { clearTimeout(t); finish(); });
+        })`,
+        true
+      )
+      .catch(() => ({ scrollHeight: 600 }));
+
+    // Prime native Chromium render compositor on primary display with opacity 0 + click-through
+    // (Off-monitor coordinates like -12000 cause Windows 10/11 DWM compositor stalls in Electron 35)
+    if (!printWin.isDestroyed()) {
+      try {
+        printWin.setOpacity(0);
+        printWin.setIgnoreMouseEvents(true);
+        printWin.setPosition(targetBounds.x || 0, targetBounds.y || 0);
+        printWin.showInactive();
+      } catch {
+        // ignore if unsupported on OS
+      }
+      await new Promise((r) => setTimeout(r, 85));
+    }
+
+    const baseOptions = {
+      silent: true,
+      printBackground: true,
+      margins: { marginType: 'none' },
+      deviceName,
+    };
+
+    const preferredOptions = { ...baseOptions };
+    if (
+      payload.pageSizeMm &&
+      Number(payload.pageSizeMm.width) > 0 &&
+      Number(payload.pageSizeMm.height) > 0
+    ) {
+      preferredOptions.pageSize = {
+        width: Math.max(1000, Math.round(Number(payload.pageSizeMm.width) * 1000)),
+        height: Math.max(1000, Math.round(Number(payload.pageSizeMm.height) * 1000)),
+      };
+    } else if (isA4) {
+      preferredOptions.pageSize = 'A4';
+    }
+    // Note: For thermal receipt printers (POS80 / Gainscha / 80mm / 58mm), keep driver default roll pageSize
+    // and rely on CSS @page { size: 80mm auto } so Windows thermal drivers never hang waiting on custom micron structs.
+
+    const runPrintAttempt = (opts, timeoutMs) =>
+      new Promise((resolve) => {
+        if (printWin.isDestroyed()) {
+          resolve({ success: false, error: 'Print window was closed.' });
+          return;
+        }
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            success: false,
+            timedOut: true,
+            error: `Printer "${deviceName}" did not respond (${Math.round(timeoutMs / 1000)}s). Check USB/Power or Windows Print Queue.`,
+          });
+        }, timeoutMs);
+
+        try {
+          printWin.webContents.print(opts, (success, failureReason) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({
+              success: Boolean(success),
+              printerUsed: deviceName,
+              error: failureReason || undefined,
+            });
+          });
+        } catch (invokeErr) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve({
+              success: false,
+              error: invokeErr?.message || 'Silent print invocation failed.',
+            });
+          }
+        }
+      });
+
+    const isBarcodeRole =
+      payload.printerRole === 'barcode' || payload.paperWidth === 'barcode';
+    const primaryTimeoutMs = isBarcodeRole ? 7500 : 2000;
+
+    let result = await runPrintAttempt(preferredOptions, primaryTimeoutMs);
+
+    // Retry with driver default options only for barcode/explicit-pageSize jobs that didn't stall a thermal driver
+    if (!result.success && preferredOptions.pageSize && (isBarcodeRole || !result.timedOut)) {
+      result = await runPrintAttempt(baseOptions, isBarcodeRole ? 6500 : 1200);
+    }
+
+    safeDestroy();
+    return {
+      success: Boolean(result.success),
+      timedOut: Boolean(result.timedOut),
+      printerUsed: deviceName,
+      error: result.error,
+    };
+  } catch (err) {
+    safeDestroy();
+    return { success: false, error: err?.message || 'Silent print failed.' };
+  }
+});
+
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    void createWindow();
+  });
+}
+
+app.on('before-quit', () => {
+  if (desktopUpdateTimer) {
+    clearInterval(desktopUpdateTimer);
+    desktopUpdateTimer = null;
+  }
+  if (waService) {
+    void waService.stop().catch(() => {});
+  }
+});
+
+app.on('window-all-closed', async () => {
+  if (desktopUpdateTimer) {
+    clearInterval(desktopUpdateTimer);
+    desktopUpdateTimer = null;
+  }
+  if (waService) {
+    await waService.stop().catch(() => {});
+  }
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+

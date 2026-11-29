@@ -1,0 +1,867 @@
+{
+  "entities": {
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Stock items with brand, category, pricing, description, barcodes, and IMEI lists",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 250 },
+        "category": { "type": "string", "maxLength": 100 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "buyPrice": { "type": "number" },
+        "sellPrice": { "type": "number" },
+        "stockQuantity": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "barcode": { "type": "string", "maxLength": 100 },
+        "imeiList": { "type": "array", "description": "Array of 15-digit IMEI strings in stock" },
+        "soldImeiList": { "type": "array", "description": "Array of sold IMEI history records" },
+        "costBatches": { "type": "array", "description": "FIFO cost batches preserving separate purchase/adjustment rates" },
+        "godownStocks": { "type": "object", "description": "Map of godownId to remaining units stored in each godown" },
+        "godownImeis": { "type": "object", "description": "Map of godownId to IMEI arrays stored in each godown" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "category", "brand", "buyPrice", "sellPrice", "stockQuantity", "description", "imeiList"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Sales invoice record with customer details, purchased items with IMEIs, payment details, and totals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 200 },
+        "customerPhone": { "type": "string", "maxLength": 50 },
+        "date": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array", "description": "List of sold items" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "total": { "type": "number" },
+        "totalProfit": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "paymentStatus": { "type": "string", "maxLength": 50 },
+        "paidAmount": { "type": "number" },
+        "termsAndConditions": { "type": "string", "maxLength": 2000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "attachedPhotoUrl": { "type": "string" },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 200 },
+        "agentCommission": { "type": "number" }
+      },
+      "required": ["id", "customerName", "customerPhone", "date", "items", "subtotal", "total", "paymentMethod", "paymentStatus"]
+    },
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Shop contact profile, CR number, currency, and warranty policies",
+      "type": "object",
+      "properties": {
+        "shopName": { "type": "string", "maxLength": 200 },
+        "country": { "type": "string", "enum": ["BH", "BD"] },
+        "phone": { "type": "string", "maxLength": 50 },
+        "address": { "type": "string", "maxLength": 300 },
+        "crNumber": { "type": "string", "maxLength": 100 },
+        "tinNumber": { "type": "string", "maxLength": 100 },
+        "vatAccountNumber": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 100 },
+        "currency": { "type": "string", "maxLength": 20 },
+        "defaultTerms": { "type": "string", "maxLength": 3000 },
+        "logoUrl": { "type": "string" },
+        "logoSizePx": { "type": "number" },
+        "paymentQrUrl": { "type": "string" },
+        "paymentQrSizePx": { "type": "number" },
+        "paymentQrLabel": { "type": "string", "maxLength": 80 },
+        "openingCashBalance": { "type": "number" },
+        "openingBankBalance": { "type": "number" },
+        "cashBankStartDate": { "type": "string", "maxLength": 64 },
+        "silentPrintEnabled": { "type": "boolean" },
+        "silentPrinterName": { "type": "string", "maxLength": 200 },
+        "barcodePrinterName": { "type": "string", "maxLength": 200 },
+        "ctrlPPrintFormat": { "type": "string", "enum": ["thermal-80", "thermal-58", "a4"] },
+        "ctrlPAutoPrintAndWhatsApp": { "type": "boolean" },
+        "whatsappBackendUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["shopName", "phone", "address", "email", "currency", "defaultTerms"]
+    },
+    "ShopExpense": {
+      "title": "ShopExpense",
+      "description": "Shop operating expenses deducted strictly from net profit and Cash Drawer or Bank Account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 100 },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "bankAccountId": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "amount", "date"]
+    },
+    "BalanceTransfer": {
+      "title": "BalanceTransfer",
+      "description": "Local mobile recharges and bKash / BD remittance transfers with cost, profit, and due tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 50 },
+        "amountBhd": { "type": "number" },
+        "profit": { "type": "number" },
+        "costBhd": { "type": "number" },
+        "amountBdt": { "type": "number" },
+        "ratePer1000Bdt": { "type": "number" },
+        "customerChargeBhd": { "type": "number" },
+        "customerName": { "type": "string", "maxLength": 200 },
+        "customerPhone": { "type": "string", "maxLength": 50 },
+        "paymentStatus": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "maxLength": 50 },
+        "date": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "type", "amountBhd", "profit", "paymentStatus", "date"]
+    },
+    "BalancePools": {
+      "title": "BalancePools",
+      "description": "Starting and current pool balances for local recharge and BD remittance",
+      "type": "object",
+      "properties": {
+        "localRechargeBalance": { "type": "number" },
+        "bdRemittanceBalance": { "type": "number" },
+        "bdExchangeRate": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["localRechargeBalance", "bdRemittanceBalance"]
+    },
+    "RepairJob": {
+      "title": "RepairJob",
+      "description": "Mobile device servicing tickets with fault details, pattern locks, bill, spare parts cost, service charge, advance, status, and linked invoice",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 200 },
+        "customerPhone": { "type": "string", "maxLength": 100 },
+        "deviceModel": { "type": "string", "maxLength": 200 },
+        "estimatedCost": { "type": "number" },
+        "partsCost": { "type": "number" },
+        "serviceCharge": { "type": "number" },
+        "actualCost": { "type": "number" },
+        "advancePaid": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "maxLength": 50 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "invoiceId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "customerName", "deviceModel", "estimatedCost"]
+    },
+    "CustomerDue": {
+      "title": "CustomerDue",
+      "description": "Customer due ledger records across POS invoices, recharge, repairs, and manual credits",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 200 },
+        "customerPhone": { "type": "string", "maxLength": 100 },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "status": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "customerName", "totalAmount"]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Supplier purchases, purchase invoice bills, restock items with IMEIs, and paid/due payments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 250 },
+        "supplierPhone": { "type": "string", "maxLength": 100 },
+        "supplierInvoiceNo": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array", "description": "Purchased stock items with IMEIs and cost" },
+        "subtotal": { "type": "number" },
+        "extraCost": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "maxLength": 50 },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "supplierName", "date", "items", "subtotal", "totalAmount", "paymentStatus"]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Customer profiles, contact numbers, CPR/CR, credit limit, and opening balance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 250 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "address": { "type": "string", "maxLength": 300 },
+        "cprOrCr": { "type": "string", "maxLength": 100 },
+        "customerType": { "type": "string", "maxLength": 50 },
+        "openingBalance": { "type": "number" },
+        "creditLimit": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name"]
+    },
+    "PartySupplierRecord": {
+      "title": "PartySupplierRecord",
+      "description": "Party & Wholesaler supplier profiles, CR number, VAT TRN, credit terms, and payable balances",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 250 },
+        "contactPerson": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "vatTrn": { "type": "string", "maxLength": 100 },
+        "crNumber": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "maxLength": 100 },
+        "paymentTerms": { "type": "string", "maxLength": 100 },
+        "openingPayable": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name"]
+    },
+    "OwnerHandoverPurchase": {
+      "title": "OwnerHandoverPurchase",
+      "description": "Isolated supplier purchases recorded specifically inside Owner Handover, deducted from period Total Sale rather than Profit or Main Purchases",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 250 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 64 },
+        "paymentSource": { "type": "string", "enum": ["cash", "bank"] },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "supplierName", "amount", "date"]
+    },
+    "OwnerHandoverRecord": {
+      "title": "OwnerHandoverRecord",
+      "description": "Periodic owner settlement record capturing date range, Cash & Bank sales, isolated Handover Purchases deducted, and Net Cash / Net Bank Owner Handover Amounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fromDate": { "type": "string", "maxLength": 64 },
+        "toDate": { "type": "string", "maxLength": 64 },
+        "handoverDate": { "type": "string", "maxLength": 64 },
+        "totalSale": { "type": "number" },
+        "totalProfit": { "type": "number" },
+        "handoverPurchasesTotal": { "type": "number" },
+        "netHandoverAmount": { "type": "number" },
+        "cashSale": { "type": "number" },
+        "bankSale": { "type": "number" },
+        "benefitPaySale": { "type": "number" },
+        "cardSale": { "type": "number" },
+        "bankTransferSale": { "type": "number" },
+        "cashPurchasesTotal": { "type": "number" },
+        "bankPurchasesTotal": { "type": "number" },
+        "cashToBankTransfer": { "type": "number" },
+        "netCashHandover": { "type": "number" },
+        "netBankHandover": { "type": "number" },
+        "purchaseCount": { "type": "number" },
+        "invoiceCount": { "type": "number" },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "fromDate", "toDate", "handoverDate", "totalSale", "handoverPurchasesTotal", "netHandoverAmount"]
+    },
+    "BankAccount": {
+      "title": "BankAccount",
+      "description": "Shop bank accounts with opening balance, IBAN/account number, channel tag, and active/default flags",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 150 },
+        "accountName": { "type": "string", "maxLength": 200 },
+        "accountNumber": { "type": "string", "maxLength": 100 },
+        "iban": { "type": "string", "maxLength": 100 },
+        "channelTag": { "type": "string", "maxLength": 64 },
+        "openingBalance": { "type": "number" },
+        "isDefault": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "bankName", "accountName", "openingBalance", "status"]
+    },
+    "CashBankEntry": {
+      "title": "CashBankEntry",
+      "description": "Manual cash drawer and bank account transfers, deposits, withdrawals, and bank-to-bank transfers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "entryType": {
+          "type": "string",
+          "enum": ["cash_to_bank", "bank_to_cash", "bank_to_bank", "cash_in", "cash_out", "bank_in", "bank_out"]
+        },
+        "amount": { "type": "number" },
+        "bankChannel": { "type": "string", "maxLength": 64 },
+        "bankAccountId": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "toBankAccountId": { "type": "string", "maxLength": 128 },
+        "toBankName": { "type": "string", "maxLength": 200 },
+        "referenceNo": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "date", "entryType", "amount"]
+    },
+    "AgentHandover": {
+      "title": "AgentHandover",
+      "description": "Cash handover history records from field sale agents/staff to Shop Cash Drawer or a Bank Account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 64 },
+        "amount": { "type": "number" },
+        "destination": { "type": "string", "enum": ["cash_drawer", "bank"] },
+        "bankAccountId": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "referenceNo": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "recordedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "agentId", "agentName", "date", "amount", "destination"]
+    },
+    "FieldAgent": {
+      "title": "FieldAgent",
+      "description": "Field sale agents and shop staff profiles with optional base salary and optional sales commission settings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "cprOrId": { "type": "string", "maxLength": 100 },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "areaOrRoute": { "type": "string", "maxLength": 200 },
+        "salaryEnabled": { "type": "boolean" },
+        "baseSalary": { "type": "number" },
+        "commissionEnabled": { "type": "boolean" },
+        "commissionType": {
+          "type": "string",
+          "enum": ["none", "percentage", "fixed_per_sale", "profit_percentage", "profit_target"]
+        },
+        "commissionRate": { "type": "number" },
+        "commissionTargetAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "joinedDate": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "status", "joinedDate"]
+    },
+    "UsedPhonePurchase": {
+      "title": "UsedPhonePurchase",
+      "description": "New & Used phone purchase agreement records with condition checklist and IMEI tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "phoneCondition": { "type": "string", "maxLength": 20 },
+        "purchaseSource": { "type": "string", "maxLength": 120 },
+        "sealedBox": { "type": "boolean" },
+        "warranty": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 64 },
+        "sellerName": { "type": "string", "maxLength": 250 },
+        "sellerPhone": { "type": "string", "maxLength": 100 },
+        "sellerNidOrPassport": { "type": "string", "maxLength": 150 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 250 },
+        "imei1": { "type": "string", "maxLength": 100 },
+        "buyPrice": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "paymentStatus": { "type": "string", "maxLength": 50 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "sellerName", "model", "imei1", "buyPrice"]
+    },
+    "CustomerAdvanceRecord": {
+      "title": "CustomerAdvanceRecord",
+      "description": "Customer advance deposit / booking payment history records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 250 },
+        "customerPhone": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "date": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "receiptNo": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "customerName", "amount", "date"]
+    },
+    "DailyCashClosing": {
+      "title": "DailyCashClosing",
+      "description": "Daily Z-Closing cash drawer reconciliation snapshot with inflows, outflows, denominations, and expected vs counted balance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "closedAt": { "type": "string", "maxLength": 64 },
+        "closedBy": { "type": "string", "maxLength": 200 },
+        "openingCash": { "type": "number" },
+        "posSalesCash": { "type": "number" },
+        "dueCollectedCash": { "type": "number" },
+        "repairsCash": { "type": "number" },
+        "transfersCashIn": { "type": "number" },
+        "customerAdvancesCash": { "type": "number" },
+        "agentHandoverCashIn": { "type": "number" },
+        "bankToCashIn": { "type": "number" },
+        "manualCashIn": { "type": "number" },
+        "expensesCash": { "type": "number" },
+        "usedPhoneBuyCash": { "type": "number" },
+        "purchasesCash": { "type": "number" },
+        "handoverPurchasesCashOut": { "type": "number" },
+        "cashToBankOut": { "type": "number" },
+        "manualCashOut": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "actualCashCounted": { "type": "number" },
+        "difference": { "type": "number" },
+        "status": { "type": "string", "enum": ["Balanced", "Excess", "Shortage"] },
+        "notes": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["id", "date", "closedAt", "closedBy", "openingCash", "expectedCash", "actualCashCounted", "difference", "status"]
+    },
+    "ShopTenant": {
+      "title": "ShopTenant",
+      "description": "Isolated shop tenant registry entry supporting up to 10 independent shops",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "slotNumber": { "type": "number" },
+        "shopName": { "type": "string", "maxLength": 250 },
+        "country": { "type": "string", "enum": ["BH", "BD"] },
+        "ownerName": { "type": "string", "maxLength": 200 },
+        "ownerEmail": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 500 },
+        "currency": { "type": "string", "maxLength": 20 },
+        "crNumber": { "type": "string", "maxLength": 100 },
+        "vatAccountNumber": { "type": "string", "maxLength": 100 },
+        "tinNumber": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "isDefaultRootShop": { "type": "boolean" },
+        "syncMode": { "type": "string", "enum": ["live", "economy"] },
+        "maxStaffLimit": { "type": "number" },
+        "licenseDays": { "type": "number" },
+        "licenseStartDate": { "type": "string", "maxLength": 64 },
+        "licenseExpiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "slotNumber", "shopName", "ownerEmail", "status"]
+    },
+    "AppUserAccount": {
+      "title": "AppUserAccount",
+      "description": "Shop Admin and Staff accounts scoped strictly to a single shopId with role presets, allowed tabs, optional Firebase Auth UID, and hashed passwords",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 200 },
+        "username": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "firebaseUid": { "type": "string", "maxLength": 128 },
+        "roleType": { "type": "string", "enum": ["shop_admin", "shop_staff"] },
+        "rolePreset": { "type": "string", "maxLength": 64 },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "allowedTabs": { "type": "array" },
+        "permissions": { "type": "object" },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "shopId", "name", "email", "roleType", "rolePreset", "allowedTabs", "permissions", "passwordHash", "status"]
+    },
+    "Godown": {
+      "title": "Godown",
+      "description": "Shop warehouse / godown storage location for split stock management",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 300 },
+        "managerName": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isDefault": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "status"]
+    },
+    "StockTransferRecord": {
+      "title": "StockTransferRecord",
+      "description": "Two-way stock transfer ledger between Main Showroom and Godowns",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 300 },
+        "fromLocationId": { "type": "string", "maxLength": 128 },
+        "fromLocationName": { "type": "string", "maxLength": 200 },
+        "toLocationId": { "type": "string", "maxLength": 128 },
+        "toLocationName": { "type": "string", "maxLength": 200 },
+        "quantity": { "type": "number" },
+        "imeis": { "type": "array" },
+        "transferType": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "date", "productId", "productName", "fromLocationId", "fromLocationName", "toLocationId", "toLocationName", "quantity"]
+    },
+    "PdcChequeRecord": {
+      "title": "PdcChequeRecord",
+      "description": "Post-Dated Cheque (PDC) register tracking received and issued cheques, due dates, and bank clearance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["received", "issued"] },
+        "chequeNumber": { "type": "string", "maxLength": 100 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "partyType": { "type": "string", "enum": ["customer", "supplier", "other"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 250 },
+        "partyPhone": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "issueDate": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "cleared", "bounced", "cancelled"] },
+        "targetBankAccountId": { "type": "string", "maxLength": 128 },
+        "targetBankName": { "type": "string", "maxLength": 200 },
+        "clearedDate": { "type": "string", "maxLength": 64 },
+        "referenceType": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "direction", "chequeNumber", "bankName", "partyName", "amount", "issueDate", "dueDate", "status"]
+    },
+    "SaleOrder": {
+      "title": "SaleOrder",
+      "description": "Customer sales order awaiting confirmation or conversion into an official invoice",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "expectedDeliveryDate": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 250 },
+        "customerPhone": { "type": "string", "maxLength": 100 },
+        "customerEmail": { "type": "string", "maxLength": 200 },
+        "customerAddress": { "type": "string", "maxLength": 400 },
+        "customerTrn": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "tax": { "type": "number" },
+        "vatRatePercent": { "type": "number" },
+        "vatPricingMode": { "type": "string", "enum": ["inclusive", "exclusive", "none"] },
+        "total": { "type": "number" },
+        "advanceAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "converted", "cancelled"] },
+        "convertedInvoiceId": { "type": "string", "maxLength": 128 },
+        "convertedAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "date", "customerName", "items", "total", "status"]
+    },
+    "CreditDebitNote": {
+      "title": "CreditDebitNote",
+      "description": "Bahrain VAT Credit Notes (sales return/adjustment) and Debit Notes (supplier purchase adjustment)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "noteType": { "type": "string", "enum": ["credit", "debit"] },
+        "noteNumber": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "partyType": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 250 },
+        "partyPhone": { "type": "string", "maxLength": 100 },
+        "referenceType": { "type": "string", "enum": ["invoice", "purchase", "manual"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceInvoiceId": { "type": "string", "maxLength": 128 },
+        "referencePurchaseId": { "type": "string", "maxLength": 128 },
+        "referenceBillNo": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "taxableAmount": { "type": "number" },
+        "vatRatePercent": { "type": "number" },
+        "vatAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "settlementMode": { "type": "string", "enum": ["adjust_due", "cash", "bank"] },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "bankAccountId": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "noteType", "date", "partyName", "taxableAmount", "vatAmount", "totalAmount", "status"]
+    },
+    "PartyPaymentRecord": {
+      "title": "PartyPaymentRecord",
+      "description": "Customer Payment In and Supplier Payment Out vouchers synced across Cash & Bank and Party Ledgers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "voucherNumber": { "type": "string", "maxLength": 128 },
+        "receiptNumber": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "partyType": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 250 },
+        "partyPhone": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "bankAccountId": { "type": "string", "maxLength": 128 },
+        "bankName": { "type": "string", "maxLength": 200 },
+        "settlementStatus": { "type": "string", "enum": ["settled", "pending"] },
+        "settledDate": { "type": "string", "maxLength": 64 },
+        "settledBankAccountId": { "type": "string", "maxLength": 128 },
+        "settledBankName": { "type": "string", "maxLength": 200 },
+        "referenceType": { "type": "string", "enum": ["invoice", "purchase", "customer_due", "on_account"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceLabel": { "type": "string", "maxLength": 250 },
+        "appliedToTarget": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "direction", "voucherNumber", "date", "partyName", "amount", "paymentMethod"]
+    }
+  },
+  "firestore": {
+    "/shopTenants/{shopId}": {
+      "schema": "ShopTenant",
+      "description": "Registry of up to 10 isolated shops"
+    },
+    "/appUsers/{userId}": {
+      "schema": "AppUserAccount",
+      "description": "Shop Admin and Staff login accounts and RBAC permissions"
+    },
+    "/shops/{shopId}/inventory/{itemId}": {
+      "schema": "InventoryItem",
+      "description": "Shop-isolated inventory items for Shops 2..10"
+    },
+    "/shops/{shopId}/invoices/{invoiceId}": {
+      "schema": "Invoice",
+      "description": "Shop-isolated invoices for Shops 2..10"
+    },
+    "/shops/{shopId}/purchases/{purchaseId}": {
+      "schema": "PurchaseRecord",
+      "description": "Shop-isolated purchases for Shops 2..10"
+    },
+    "/shops/{shopId}/settings/{settingsDocId}": {
+      "schema": "ShopSettings",
+      "description": "Shop-isolated branding & settings for Shops 2..10"
+    },
+    "/shops/{shopId}/expenses/{expenseId}": {
+      "schema": "ShopExpense",
+      "description": "Shop-isolated expenses for Shops 2..10"
+    },
+    "/shops/{shopId}/repairs/{repairId}": {
+      "schema": "RepairJob",
+      "description": "Shop-isolated repairs for Shops 2..10"
+    },
+    "/shops/{shopId}/usedPhones/{phoneId}": {
+      "schema": "UsedPhonePurchase",
+      "description": "Shop-isolated used phone purchase history for Shops 2..10"
+    },
+    "/shops/{shopId}/customerAdvances/{advanceId}": {
+      "schema": "CustomerAdvanceRecord",
+      "description": "Shop-isolated customer advance deposit history for Shops 2..10"
+    },
+    "/shops/{shopId}/cashClosings/{closingId}": {
+      "schema": "DailyCashClosing",
+      "description": "Shop-isolated daily cash drawer Z-closing history for Shops 2..10"
+    },
+    "/shops/{shopId}/bankAccounts/{accountId}": {
+      "schema": "BankAccount",
+      "description": "Shop-isolated bank accounts for Shops 2..10"
+    },
+    "/shops/{shopId}/agentHandovers/{handoverId}": {
+      "schema": "AgentHandover",
+      "description": "Shop-isolated agent hand cash handover records for Shops 2..10"
+    },
+    "/shops/{shopId}/godowns/{godownId}": {
+      "schema": "Godown",
+      "description": "Shop-isolated warehouse/godown locations for Shops 2..10"
+    },
+    "/shops/{shopId}/stockTransfers/{transferId}": {
+      "schema": "StockTransferRecord",
+      "description": "Shop-isolated Main Showroom <-> Godown stock transfer records for Shops 2..10"
+    },
+    "/shops/{shopId}/pdcCheques/{chequeId}": {
+      "schema": "PdcChequeRecord",
+      "description": "Shop-isolated Post-Dated Cheque (PDC) register for Shops 2..10"
+    },
+    "/shops/{shopId}/saleOrders/{orderId}": {
+      "schema": "SaleOrder",
+      "description": "Shop-isolated Sale Orders for Shops 2..10"
+    },
+    "/shops/{shopId}/creditDebitNotes/{noteId}": {
+      "schema": "CreditDebitNote",
+      "description": "Shop-isolated Credit Notes and Debit Notes for Shops 2..10"
+    },
+    "/shops/{shopId}/partyPayments/{paymentId}": {
+      "schema": "PartyPaymentRecord",
+      "description": "Shop-isolated Payment In and Payment Out records for Shops 2..10"
+    },
+    "/inventory/{itemId}": {
+      "schema": "InventoryItem",
+      "description": "Real-time stock catalog and serialized IMEI tracking"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": "Invoice",
+      "description": "Real-time sales invoices and transaction histories"
+    },
+    "/purchases/{purchaseId}": {
+      "schema": "PurchaseRecord",
+      "description": "Supplier purchases, restock receipts, and paid/due balances"
+    },
+    "/settings/{settingsDocId}": {
+      "schema": "ShopSettings",
+      "description": "Shop profile and default warranty configuration"
+    },
+    "/expenses/{expenseId}": {
+      "schema": "ShopExpense",
+      "description": "Shop operating expenses deducted strictly from total profit"
+    },
+    "/balanceTransfers/{transferId}": {
+      "schema": "BalanceTransfer",
+      "description": "Individual balance transfer log records"
+    },
+    "/balancePools/{poolId}": {
+      "schema": "BalancePools",
+      "description": "Balance transfer starting and current pools"
+    },
+    "/repairs/{repairId}": {
+      "schema": "RepairJob",
+      "description": "Mobile servicing jobs, tokens, and repair delivery status"
+    },
+    "/customerDues/{dueId}": {
+      "schema": "CustomerDue",
+      "description": "Customer debts, payment vouchers, and ledger history"
+    },
+    "/customers/{customerId}": {
+      "schema": "CustomerRecord",
+      "description": "Registered customer profiles and accounts"
+    },
+    "/parties/{partyId}": {
+      "schema": "PartySupplierRecord",
+      "description": "Registered wholesale parties and supplier partners"
+    },
+    "/ownerHandoverPurchases/{purchaseId}": {
+      "schema": "OwnerHandoverPurchase",
+      "description": "Isolated supplier purchases deducted strictly from Owner Handover Total Sale"
+    },
+    "/ownerHandovers/{handoverId}": {
+      "schema": "OwnerHandoverRecord",
+      "description": "Saved periodic Owner Handover settlement history records"
+    },
+    "/cashBankEntries/{entryId}": {
+      "schema": "CashBankEntry",
+      "description": "Cash drawer and bank account transfers, deposits, withdrawals, and adjustments"
+    },
+    "/bankAccounts/{accountId}": {
+      "schema": "BankAccount",
+      "description": "Registered shop bank accounts for Shop 1"
+    },
+    "/fieldAgents/{agentId}": {
+      "schema": "FieldAgent",
+      "description": "Field sale agents and staff profiles with optional salary and commission rules"
+    },
+    "/agentHandovers/{handoverId}": {
+      "schema": "AgentHandover",
+      "description": "Field sale agent cash handover history records for Shop 1"
+    },
+    "/usedPhones/{phoneId}": {
+      "schema": "UsedPhonePurchase",
+      "description": "Used phone / trade-in purchase history records for Shop 1"
+    },
+    "/customerAdvances/{advanceId}": {
+      "schema": "CustomerAdvanceRecord",
+      "description": "Customer advance deposit history records for Shop 1"
+    },
+    "/cashClosings/{closingId}": {
+      "schema": "DailyCashClosing",
+      "description": "Daily cash drawer Z-closing history records for Shop 1"
+    },
+    "/godowns/{godownId}": {
+      "schema": "Godown",
+      "description": "Warehouse/godown locations for Shop 1"
+    },
+    "/stockTransfers/{transferId}": {
+      "schema": "StockTransferRecord",
+      "description": "Main Showroom <-> Godown stock transfer records for Shop 1"
+    },
+    "/pdcCheques/{chequeId}": {
+      "schema": "PdcChequeRecord",
+      "description": "Post-Dated Cheque (PDC) register for Shop 1"
+    },
+    "/saleOrders/{orderId}": {
+      "schema": "SaleOrder",
+      "description": "Sale Orders for Shop 1"
+    },
+    "/creditDebitNotes/{noteId}": {
+      "schema": "CreditDebitNote",
+      "description": "Credit Notes and Debit Notes for Shop 1"
+    },
+    "/partyPayments/{paymentId}": {
+      "schema": "PartyPaymentRecord",
+      "description": "Payment In and Payment Out records for Shop 1"
+    },
+    "/test/{testId}": {
+      "schema": {
+        "$ref": "#/entities/ShopSettings"
+      },
+      "description": "Test connection document for connectivity check"
+    }
+  }
+}

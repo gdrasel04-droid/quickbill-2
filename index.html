@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#081838" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Quick BILL-2" />
+    <meta name="application-name" content="Quick BILL-2" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <title>Quick BILL-2 - Multi-Shop Cloud POS & Inventory</title>
+    <meta name="description" content="Quick BILL-2 - Multi-shop cloud POS, real-time inventory, IMEI tracking, thermal & A4 invoicing, offline IndexedDB vault, and WhatsApp dispatch." />
+    <meta property="og:title" content="Quick BILL-2 - Multi-Shop Cloud POS & Inventory" />
+    <meta property="og:description" content="Quick BILL-2 - Multi-shop cloud POS, real-time inventory, IMEI tracking, thermal & A4 invoicing, offline IndexedDB vault, and WhatsApp dispatch." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // Keep standalone PWA links within standalone mode on iOS Safari
+      (function(document,navigator,standalone) {
+        if ((standalone in navigator) && navigator[standalone]) {
+          var curnode, location=document.location, stop=/^(a|html)$/i;
+          document.addEventListener('click', function(e) {
+            curnode=e.target;
+            while (!(stop).test(curnode.nodeName)) {
+              curnode=curnode.parentNode;
+            }
+            if('href' in curnode && (curnode.href.indexOf('http') || ~curnode.href.indexOf(document.location.host)) && !curnode.href.includes('wa.me') && !curnode.href.includes('whatsapp') && !curnode.href.includes('tel:')) {
+              e.preventDefault();
+              location.href = curnode.href;
+            }
+          },false);
+        }
+      })(document,window.navigator,'standalone');
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

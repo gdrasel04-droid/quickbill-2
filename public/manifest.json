@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Quick BILL-2",
+  "short_name": "Quick BILL-2",
+  "description": "Quick BILL-2 Multi-Shop Cloud ERP & POS System with Offline IndexedDB Vault, IMEI Tracking, and Thermal/A4 Invoicing",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#081838",
+  "theme_color": "#081838",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

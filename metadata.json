@@ -1,0 +1,10 @@
+{
+  "name": "BULBUL PHONES AND ELECTRONICS",
+  "description": "Official shop management system for BULBUL PHONES AND ELECTRONICS (CR: 40977-09, Sitra, Bahrain). Real-time cloud inventory, IMEI tracking, POS billing, thermal receipt printing, and WhatsApp invoice dispatch.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+/* Prevent horizontal wobble, page shaking and overscroll bounce on iPhone touch gestures */
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  position: relative;
+  overscroll-behavior-x: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
+}
+
+#root {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100vh;
+  overflow-x: hidden;
+  position: relative;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 0mm !important;
+  }
+
+  html,
+  body {
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    overflow: visible !important;
+  }
+
+  .no-print,
+  .no-print * {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  /* Modal wrapper resets for printing strictly */
+  .modal-backdrop-print {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .modal-card-print {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  .print-container,
+  #printable-invoice {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  /* Avoid page breaks inside table and sections */
+  table,
+  tr,
+  td,
+  th,
+  .avoid-break {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  /* ========================================================================= */
+  /* THERMAL RECEIPT PRINTING (80mm / 58mm) */
+  /* ========================================================================= */
+  body.printing-thermal-receipt {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    text-align: left !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-thermal-receipt #root,
+  body.printing-thermal-receipt main {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    text-align: left !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-thermal-receipt #printable-thermal-receipt {
+    display: block !important;
+    width: 100% !important;
+    max-width: var(--thermal-width, 72mm) !important;
+    margin: 0 !important;
+    padding: 1mm 0.25mm 2mm 0.25mm !important;
+    box-sizing: border-box !important;
+    text-align: left !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    font-weight: 700 !important;
+    color: #000000 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+    -webkit-font-smoothing: antialiased !important;
+  }
+
+  /* ========================================================================= */
+  /* THERMAL STICKER ROLL PRINTING (50mm x 30mm or 40mm x 25mm) */
+  /* ========================================================================= */
+  body.printing-thermal-stickers #root,
+  body.printing-thermal-stickers nav,
+  body.printing-thermal-stickers header,
+  body.printing-thermal-stickers footer,
+  body.printing-thermal-stickers main,
+  body.printing-thermal-stickers .no-print {
+    display: none !important;
+  }
+
+  body.printing-thermal-stickers {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.printing-thermal-stickers #printable-barcode-stickers {
+    display: block !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    width: auto !important;
+  }
+
+  body.printing-thermal-stickers .barcode-label-box {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    box-sizing: border-box !important;
+    margin: 0 auto !important;
+    overflow: hidden !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-thermal-stickers .barcode-label-box:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  body.printing-thermal-stickers .thermal-sticker-roll-item {
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 auto !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+
+  /* Multi-sticker A4 sheet printing */
+  body.printing-stickers {
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-stickers #printable-barcode-stickers {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 3mm !important;
+    padding: 2mm !important;
+    background: transparent !important;
+    margin: 0 auto !important;
+  }
+
+  body.printing-stickers .sticker-item {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    box-shadow: none !important;
+    border: 1px solid #1e293b !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
