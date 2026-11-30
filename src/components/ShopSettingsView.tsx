@@ -2061,13 +2061,13 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                         <span>
                           {isBn
                             ? 'PC Electron সাইলেন্ট থার্মাল প্রিন্ট ব্রিজ (কোনো পপআপ ছাড়া)'
-                            : 'PC Electron Silent Print (ON: Silent + 2s Fallback | OFF: 0s Preview)'}
+                            : 'PC Electron Silent Print (ON: Silent Print | OFF: 0s Preview)'}
                         </span>
                       </label>
                       <p className="text-[11px] text-indigo-900 mt-0.5 leading-relaxed">
                         {isBn
-                          ? 'ON থাকলে আগে সাইলেন্ট প্রিন্ট চেষ্টা করবে (থার্মাল প্রিন্টার ২ সেকেন্ডে সাড়া না দিলে অটো প্রিন্ট পপআপ খুলবে; Zebra বারকোড সাইলেন্টই থাকবে)। OFF থাকলে ০ সেকেন্ডে WhatsApp পাঠিয়ে সরাসরি প্রিন্ট প্রিভিউ / পপআপ খুলবে।'
-                          : 'When ON: tries silent print first and auto-opens Print Preview after 2s if the thermal driver stalls (Zebra barcode stays silent). When OFF: dispatches WhatsApp and opens Print Preview in 0s.'}
+                          ? 'ON থাকলে থার্মাল রিসিপ্ট ও Zebra বারকোড সরাসরি সাইলেন্ট প্রিন্ট হবে (প্রিন্টার অফলাইন থাকলে পপআপ দেখাবে)। OFF থাকলে ০ সেকেন্ডে WhatsApp পাঠিয়ে সরাসরি প্রিন্ট প্রিভিউ / পপআপ খুলবে।'
+                          : 'When ON: prints thermal receipts and Zebra barcode stickers silently (falls back cleanly if printer is offline). When OFF: dispatches WhatsApp and opens Print Preview in 0s.'}
                       </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -2092,20 +2092,30 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       />
                       <span className="font-bold text-slate-800">
                         {silentBridgeInfo.hasSilentBridge
-                          ? `Electron Silent Bridge Active (${silentBridgeInfo.bridgeMethod})`
+                          ? isSuperAdmin
+                            ? `Electron Silent Bridge Active (${silentBridgeInfo.bridgeMethod})`
+                            : isBn
+                            ? 'ডেস্কটপ সাইলেন্ট প্রিন্ট ব্রিজ সক্রিয়'
+                            : 'Desktop Silent Print Bridge Active'
+                          : isSuperAdmin
+                          ? isBn
+                            ? 'ব্রাউজার মোড — Electron অ্যাপে নিচের ব্রিজ কোড যুক্ত করলে পপআপ ছাড়া প্রিন্ট হবে'
+                            : 'Browser Mode — Add the preload/main handler below to your Electron app for zero-popup printing'
                           : isBn
-                          ? 'ব্রাউজার মোড — Electron অ্যাপে নিচের ব্রিজ কোড যুক্ত করলে পপআপ ছাড়া প্রিন্ট হবে'
-                          : 'Browser Mode — Add the preload/main handler below to your Electron app for zero-popup printing'}
+                          ? 'ব্রাউজার মোড — পপআপ ছাড়া প্রিন্টের জন্য PC Desktop অ্যাপ ব্যবহার করুন'
+                          : 'Browser Mode — Use the PC Desktop App for zero-popup silent printing'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowElectronSnippet((prev) => !prev)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-bold text-[10.5px] flex items-center gap-1 cursor-pointer"
-                    >
-                      <Terminal className="w-3 h-3" />
-                      <span>{showElectronSnippet ? 'Hide Bridge Code' : 'Electron Setup Code'}</span>
-                    </button>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setShowElectronSnippet((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-bold text-[10.5px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Terminal className="w-3 h-3" />
+                        <span>{showElectronSnippet ? 'Hide Bridge Code' : 'Electron Setup Code'}</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Default Ctrl+P Format: Thermal 80mm / 58mm / A4 */}
@@ -2305,7 +2315,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     </div>
                   </div>
 
-                  {showElectronSnippet && (
+                  {isSuperAdmin && showElectronSnippet && (
                     <div className="bg-slate-900 text-slate-100 rounded-xl p-3 space-y-2 border border-slate-700">
                       <div className="flex items-center justify-between">
                         <span className="text-[10.5px] font-bold text-emerald-300">

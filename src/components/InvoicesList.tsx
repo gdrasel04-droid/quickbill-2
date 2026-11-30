@@ -818,8 +818,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       } else if (res.printed && res.fallbackFromSilentError) {
         setPrintWarning(
           isBn
-            ? `সাইলেন্ট প্রিন্ট ২ সেকেন্ডে সাড়া না দেওয়ায় প্রিন্ট প্রিভিউ খোলা হয়েছে (#${inv.id})।`
-            : `Silent print didn't respond in 2s (#${inv.id}) — opened Print dialog.`
+            ? `সাইলেন্ট প্রিন্ট সাড়া না দেওয়ায় প্রিন্ট প্রিভিউ খোলা হয়েছে (#${inv.id})।`
+            : `Silent print unavailable (#${inv.id}) — opened Print dialog.`
         );
         setTimeout(() => setPrintWarning(null), 5000);
       } else if (!res.printed) {

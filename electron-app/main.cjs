@@ -790,7 +790,15 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
   }
 
   const isA4 = payload.paperWidth === 'a4';
-  const winWidthPx = isA4 ? 794 : 380;
+  const isBarcodeRole =
+    payload.printerRole === 'barcode' || payload.paperWidth === 'barcode';
+  const winWidthPx = isA4
+    ? 794
+    : payload.paperWidth === '58mm'
+    ? 220
+    : isBarcodeRole
+    ? Math.max(180, Math.round(((Number(payload.printWidthMm) || 38) * 96) / 25.4))
+    : 302;
   let targetBounds = { x: 0, y: 0 };
   try {
     targetBounds = screen.getPrimaryDisplay().bounds || { x: 0, y: 0 };
@@ -927,6 +935,11 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
       margins: { marginType: 'none' },
       deviceName,
     };
+    const driverDefaultOptions = {
+      silent: true,
+      printBackground: true,
+      deviceName,
+    };
 
     const preferredOptions = { ...baseOptions };
     if (
@@ -941,8 +954,6 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
     } else if (isA4) {
       preferredOptions.pageSize = 'A4';
     }
-    // Note: For thermal receipt printers (POS80 / Gainscha / 80mm / 58mm), keep driver default roll pageSize
-    // and rely on CSS @page { size: 80mm auto } so Windows thermal drivers never hang waiting on custom micron structs.
 
     const runPrintAttempt = (opts, timeoutMs) =>
       new Promise((resolve) => {
@@ -984,15 +995,37 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
         }
       });
 
-    const isBarcodeRole =
-      payload.printerRole === 'barcode' || payload.paperWidth === 'barcode';
-    const primaryTimeoutMs = isBarcodeRole ? 7500 : 2000;
+    const primaryTimeoutMs = isBarcodeRole ? 7500 : 6500;
 
     let result = await runPrintAttempt(preferredOptions, primaryTimeoutMs);
 
-    // Retry with driver default options only for barcode/explicit-pageSize jobs that didn't stall a thermal driver
-    if (!result.success && preferredOptions.pageSize && (isBarcodeRole || !result.timedOut)) {
-      result = await runPrintAttempt(baseOptions, isBarcodeRole ? 6500 : 1200);
+    if (!result.success && isBarcodeRole && preferredOptions.pageSize) {
+      result = await runPrintAttempt(baseOptions, 6500);
+    } else if (!result.success && !isBarcodeRole && !result.timedOut) {
+      // Many Windows POS80 / Gainscha / Xprinter GDI drivers reject marginType:'none' or require explicit roll microns.
+      if (!isA4) {
+        const rollWidthMm = payload.paperWidth === '58mm' ? 58 : 80;
+        const measuredHeightMicrons = Math.max(
+          80000,
+          Math.min(
+            2000000,
+            Math.round(((Number(docMetrics?.scrollHeight) || 600) * 25400) / 96) + 12000
+          )
+        );
+        result = await runPrintAttempt(
+          {
+            ...driverDefaultOptions,
+            pageSize: {
+              width: rollWidthMm * 1000,
+              height: measuredHeightMicrons,
+            },
+          },
+          4500
+        );
+      }
+      if (!result.success && !result.timedOut) {
+        result = await runPrintAttempt(driverDefaultOptions, 4000);
+      }
     }
 
     safeDestroy();

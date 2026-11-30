@@ -736,8 +736,8 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                 : `Print Warning: ${printRes.error || 'Printer unavailable'}`
               : printRes.fallbackFromSilentError
               ? isBn
-                ? 'সাইলেন্ট প্রিন্ট ২ সেকেন্ডে সাড়া দেয়নি (প্রিন্ট পপআপ খোলা হয়েছে)'
-                : 'Silent print timed out (2s) — opened Print dialog'
+                ? 'সাইলেন্ট প্রিন্ট সাড়া না দেওয়ায় প্রিন্ট পপআপ খোলা হয়েছে'
+                : 'Silent print unavailable — opened Print dialog'
               : '';
             setWhatsappImageReadyNotice(
               waRes.success

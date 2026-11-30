@@ -129,7 +129,7 @@ async function invokeElectronSilentJob(
 ): Promise<SilentPrintResult> {
   const isBarcodeJob =
     payload.printerRole === 'barcode' || payload.paperWidth === 'barcode';
-  const raceTimeoutMs = isBarcodeJob ? 20000 : 2000;
+  const raceTimeoutMs = isBarcodeJob ? 20000 : 18000;
   try {
     const res = await Promise.race([
       bridge.invoke(payload),
@@ -140,7 +140,7 @@ async function invokeElectronSilentJob(
               success: false,
               error: isBarcodeJob
                 ? 'Barcode silent print timed out after 20s.'
-                : 'Thermal silent print did not respond in 2s.',
+                : 'Thermal silent print timed out after 18s.',
             }),
           raceTimeoutMs
         )
