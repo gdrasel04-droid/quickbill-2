@@ -170,6 +170,7 @@ export default defineConfig(() => {
     },
     define: {
       __APP_BUILD_ID__: JSON.stringify(buildId),
+      __APP_VERSION__: JSON.stringify(version),
       __APP_BUILT_AT__: JSON.stringify(builtAt),
       'process.env.APP_URL': JSON.stringify(
         process.env.APP_URL || 'https://ais-dev-7bq27udj22foa2tyn3bich-770480661573.europe-west2.run.app'

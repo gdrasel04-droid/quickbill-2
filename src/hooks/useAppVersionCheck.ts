@@ -30,6 +30,25 @@ const MIN_FOCUS_GAP_MS = 30 * 1000;
 export function useAppVersionCheck(isOnline: boolean = true) {
   const currentBuildId =
     typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev-local';
+  const currentVersion =
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.6.0';
+  const currentBuiltAt =
+    typeof __APP_BUILT_AT__ !== 'undefined' ? __APP_BUILT_AT__ : '';
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (window as unknown as {
+      __QUICKBILL_APP_VERSION__?: {
+        buildId: string;
+        version: string;
+        builtAt: string;
+      };
+    }).__QUICKBILL_APP_VERSION__ = {
+      buildId: currentBuildId,
+      version: currentVersion,
+      builtAt: currentBuiltAt,
+    };
+  }, [currentBuildId, currentVersion, currentBuiltAt]);
 
   const [webUpdateAvailable, setWebUpdateAvailable] = useState(false);
   const [latestBuildInfo, setLatestBuildInfo] = useState<RemoteVersionManifest | null>(null);

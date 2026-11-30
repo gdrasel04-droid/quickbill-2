@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -232,44 +232,210 @@ function initDesktopAutoUpdater() {
   }
 }
 
-async function checkDesktopUpdates(interactive = false) {
-  if (!hasPackagedUpdateFeed()) {
-    if (interactive && mainWindow && !mainWindow.isDestroyed()) {
-      void dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Desktop Auto-Update',
-        message:
-          'Web UI updates automatically inside the app whenever Netlify deploys. Desktop (.exe) GitHub auto-update activates when installed from a GitHub Release installer.',
-      });
-    }
-    return { ok: false, reason: 'not-packaged-or-no-feed' };
-  }
-  initDesktopAutoUpdater();
+function formatReadableReleaseDate(isoText) {
+  if (!isoText) return '';
   try {
-    const res = await autoUpdater.checkForUpdates();
-    if (
-      interactive &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      (!res?.updateInfo?.version || res.updateInfo.version === app.getVersion())
-    ) {
-      void dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Quick BILL POS — Up to Date',
-        message: `Desktop App is already on the latest version (v${app.getVersion()}).`,
-      });
-    }
-    return { ok: true, version: res?.updateInfo?.version || app.getVersion() };
-  } catch (err) {
-    if (interactive && mainWindow && !mainWindow.isDestroyed()) {
-      void dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'Update Check Failed',
-        message: err?.message || 'Could not reach GitHub Releases right now.',
-      });
-    }
-    return { ok: false, error: err?.message || 'Update check failed.' };
+    const d = new Date(isoText);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return '';
   }
+}
+
+async function getLoadedAppVersionInfo() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  try {
+    const info = await mainWindow.webContents.executeJavaScript(
+      'window.__QUICKBILL_APP_VERSION__ || null',
+      true
+    );
+    if (info && typeof info === 'object' && typeof info.buildId === 'string') {
+      return {
+        buildId: String(info.buildId || '').trim(),
+        version: String(info.version || '').trim(),
+        builtAt: String(info.builtAt || '').trim(),
+      };
+    }
+  } catch {
+    // ignore if page is not ready or setup screen is open
+  }
+  return null;
+}
+
+async function fetchLiveAppVersionManifest(originUrl) {
+  const cleanOrigin = String(originUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanOrigin || !/^https?:\/\//i.test(cleanOrigin)) return null;
+  const manifestUrl = `${cleanOrigin}/version.json?t=${Date.now()}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const fetchFn = typeof net?.fetch === 'function' ? net.fetch.bind(net) : fetch;
+    const res = await fetchFn(manifestUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (ct && !ct.includes('json')) return null;
+    const data = await res.json();
+    if (!data || typeof data.buildId !== 'string' || !data.buildId.trim()) return null;
+    return {
+      buildId: String(data.buildId).trim(),
+      version: String(data.version || '').trim(),
+      builtAt: String(data.builtAt || '').trim(),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function applyLiveAppUpdateNow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    await mainWindow.webContents.session.clearCache();
+  } catch {
+    // ignore
+  }
+  mainWindow.webContents.reloadIgnoringCache();
+}
+
+async function checkDesktopUpdates(interactive = false) {
+  let remoteManifest = null;
+  let loadedInfo = null;
+
+  if (currentTargetOrigin) {
+    [remoteManifest, loadedInfo] = await Promise.all([
+      fetchLiveAppVersionManifest(currentTargetOrigin),
+      getLoadedAppVersionInfo(),
+    ]);
+  }
+
+  const hasWebUpdate = Boolean(
+    remoteManifest &&
+      remoteManifest.buildId &&
+      (!loadedInfo || !loadedInfo.buildId || remoteManifest.buildId !== loadedInfo.buildId)
+  );
+
+  if (hasWebUpdate && remoteManifest) {
+    const nextVer = remoteManifest.version || loadedInfo?.version || 'Latest';
+    const currVer = loadedInfo?.version || app.getVersion();
+    const releasedStr = formatReadableReleaseDate(remoteManifest.builtAt);
+
+    sendDesktopUpdateStatus({
+      status: 'available',
+      version: nextVer,
+    });
+
+    if (interactive && mainWindow && !mainWindow.isDestroyed()) {
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Update Available — Quick BILL POS',
+        message: `New Update Available (v${nextVer})`,
+        detail: [
+          loadedInfo?.version ? `Current Version: v${currVer}` : 'Current Version: Older Build',
+          `Latest Version: v${nextVer}`,
+          releasedStr ? `Updated: ${releasedStr}` : '',
+          '',
+          'Click "Update Now" to apply the latest version immediately.',
+        ]
+          .filter((line) => line !== undefined)
+          .join('\n'),
+        buttons: ['Update Now', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+
+      if (choice.response === 0) {
+        await applyLiveAppUpdateNow();
+      }
+    }
+    return { ok: true, updateAvailable: true, version: nextVer };
+  }
+
+  // Also check packaged desktop shell updater silently if feed exists
+  if (hasPackagedUpdateFeed()) {
+    initDesktopAutoUpdater();
+    try {
+      const res = await autoUpdater.checkForUpdates();
+      const nextDesktopVer = res?.updateInfo?.version ? String(res.updateInfo.version) : '';
+      if (nextDesktopVer && nextDesktopVer !== app.getVersion()) {
+        if (interactive && mainWindow && !mainWindow.isDestroyed()) {
+          await dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'Update Available — Quick BILL POS',
+            message: `New Desktop App Update Available (v${nextDesktopVer})`,
+            detail: `Current Version: v${app.getVersion()}\nLatest Version: v${nextDesktopVer}\n\nThe new update is downloading automatically and will notify you once ready to install.`,
+            buttons: ['OK'],
+          });
+        }
+        return { ok: true, updateAvailable: true, version: nextDesktopVer };
+      }
+    } catch {
+      // If web check already verified up-to-date, fall through cleanly below
+    }
+  }
+
+  if (interactive && mainWindow && !mainWindow.isDestroyed()) {
+    if (!currentTargetOrigin) {
+      await dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Quick BILL POS — Check for Updates',
+        message: 'Connect your Shop App URL first to check for updates.',
+        buttons: ['OK'],
+      });
+      return { ok: false, reason: 'no-app-url' };
+    }
+
+    if (!remoteManifest) {
+      await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Update Check Unavailable',
+        message: 'Unable to check for updates right now.',
+        detail: 'Please verify your internet connection and try again.',
+        buttons: ['OK'],
+      });
+      return { ok: false, reason: 'network-unavailable' };
+    }
+
+    const activeVersion = remoteManifest.version || loadedInfo?.version || app.getVersion();
+    const lastUpdatedStr = formatReadableReleaseDate(remoteManifest.builtAt || loadedInfo?.builtAt);
+    await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      title: 'Quick BILL POS — Up to Date',
+      message: `You are using the latest update! (v${activeVersion})`,
+      detail: [
+        `App Version: v${activeVersion}`,
+        `Desktop Shell: v${app.getVersion()}`,
+        lastUpdatedStr ? `Last Updated: ${lastUpdatedStr}` : '',
+        '',
+        'Everything is up to date. No new update is available right now.',
+      ]
+        .filter((line) => line !== undefined)
+        .join('\n'),
+      buttons: ['OK'],
+    });
+  }
+
+  return {
+    ok: Boolean(remoteManifest),
+    updateAvailable: false,
+    version: remoteManifest?.version || loadedInfo?.version || app.getVersion(),
+  };
 }
 
 async function openTargetInMainWindow(targetUrl) {
@@ -329,7 +495,7 @@ function buildAppMenu() {
           },
         },
         {
-          label: 'Check Desktop App Updates',
+          label: 'Check for Updates',
           click: () => {
             void checkDesktopUpdates(true);
           },
@@ -358,11 +524,6 @@ function buildAppMenu() {
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
-        {
-          label: 'Developer Tools',
-          accelerator: 'F12',
-          click: () => mainWindow && mainWindow.webContents.toggleDevTools(),
-        },
       ],
     },
   ];
@@ -390,7 +551,16 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      devTools: false,
     },
+  });
+
+  mainWindow.webContents.on('devtools-opened', () => {
+    try {
+      mainWindow.webContents.closeDevTools();
+    } catch {
+      // ignore
+    }
   });
 
   buildAppMenu();
