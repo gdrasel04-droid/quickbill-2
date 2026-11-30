@@ -29,7 +29,13 @@ import {
   PartyPaymentRecord,
 } from '../types';
 import { DEFAULT_SHOP_SETTINGS } from '../data/initialData';
-import { DEFAULT_BALANCE_POOLS, getStoredCustomLogo } from './storage';
+import {
+  DEFAULT_BALANCE_POOLS,
+  getActiveStorageShopId,
+  getDefaultBaseSettingsForCurrentShop,
+  getStoredCustomLogo,
+} from './storage';
+import { DEFAULT_MAIN_SHOP_ID } from './rbac';
 import { sanitizeItemWarranty } from './helpers';
 
 /**
@@ -83,17 +89,21 @@ export const downloadBackupFile = (
   const invoiceCategories = invoices.flatMap((inv) => (inv.items || []).map((it) => it.category)).filter(Boolean);
   const allCategories = Array.from(new Set([...standardCategories, ...itemCategories, ...invoiceCategories]));
 
-  // Ensure active custom logo & payment QR are preserved in settings
+  // Ensure active custom logo & payment QR are preserved in settings (strictly scoped to active shop)
   const customLogo = getStoredCustomLogo();
+  const baseDefaults = getDefaultBaseSettingsForCurrentShop();
+  const isMainShop = getActiveStorageShopId() === DEFAULT_MAIN_SHOP_ID;
+  const rawSettingsLogo = typeof settings.logoUrl === 'string' ? settings.logoUrl.trim() : '';
+  const sanitizedSettingsLogo = !isMainShop && rawSettingsLogo === '/logo.jpg' ? '' : rawSettingsLogo;
   const exportSettings: ShopSettings = {
-    ...DEFAULT_SHOP_SETTINGS,
+    ...baseDefaults,
     ...settings,
     logoUrl:
-      settings.logoUrl &&
-      settings.logoUrl !== '/logo.jpg' &&
-      settings.logoUrl !== '/quick-bill-logo.png'
-        ? settings.logoUrl
-        : customLogo || settings.logoUrl || DEFAULT_SHOP_SETTINGS.logoUrl,
+      sanitizedSettingsLogo &&
+      sanitizedSettingsLogo !== '/logo.jpg' &&
+      sanitizedSettingsLogo !== '/quick-bill-logo.png'
+        ? sanitizedSettingsLogo
+        : customLogo || sanitizedSettingsLogo || baseDefaults.logoUrl,
     logoSizePx: typeof settings.logoSizePx === 'number' ? settings.logoSizePx : 48,
     paymentQrUrl: settings.paymentQrUrl || '',
     paymentQrSizePx: typeof settings.paymentQrSizePx === 'number' ? settings.paymentQrSizePx : 64,
@@ -572,17 +582,22 @@ export const parseAndValidateBackup = (jsonString: string): BackupValidationResu
         }
       : DEFAULT_BALANCE_POOLS;
 
-  // Sanitize settings, retaining custom logo, crNumber, warranty policies
+  // Sanitize settings, retaining custom logo, crNumber, warranty policies (strictly scoped to active shop)
+  const restoreBaseDefaults = getDefaultBaseSettingsForCurrentShop();
+  const isRestoreMainShop = getActiveStorageShopId() === DEFAULT_MAIN_SHOP_ID;
+  const rawRestoredLogo = rawSettings && typeof rawSettings.logoUrl === 'string' ? rawSettings.logoUrl.trim() : '';
+  const sanitizedRestoredLogo =
+    !isRestoreMainShop && rawRestoredLogo === '/logo.jpg' ? '' : rawRestoredLogo;
   const finalSettings: ShopSettings = rawSettings
     ? {
-        ...DEFAULT_SHOP_SETTINGS,
+        ...restoreBaseDefaults,
         ...rawSettings,
-        logoUrl: rawSettings.logoUrl || DEFAULT_SHOP_SETTINGS.logoUrl,
-        warrantyPolicy: rawSettings.warrantyPolicy || rawSettings.defaultTerms || DEFAULT_SHOP_SETTINGS.warrantyPolicy,
-        crNumber: rawSettings.crNumber || DEFAULT_SHOP_SETTINGS.crNumber,
-        invoiceFooterNote: rawSettings.invoiceFooterNote || DEFAULT_SHOP_SETTINGS.invoiceFooterNote,
+        logoUrl: sanitizedRestoredLogo || restoreBaseDefaults.logoUrl,
+        warrantyPolicy: rawSettings.warrantyPolicy || rawSettings.defaultTerms || restoreBaseDefaults.warrantyPolicy,
+        crNumber: rawSettings.crNumber ?? restoreBaseDefaults.crNumber,
+        invoiceFooterNote: rawSettings.invoiceFooterNote || restoreBaseDefaults.invoiceFooterNote,
       }
-    : DEFAULT_SHOP_SETTINGS;
+    : restoreBaseDefaults;
 
   const totalUnits = sanitizedInventory.reduce((acc, curr) => acc + (curr.stockQuantity || 0), 0);
 

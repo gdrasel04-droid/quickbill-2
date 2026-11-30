@@ -138,9 +138,10 @@ let _activeShopId: string = (() => {
 
 export const getActiveStorageShopId = (): string => _activeShopId || DEFAULT_MAIN_SHOP_ID;
 
-export const setActiveStorageShopId = (shopId: string): void => {
+export const setActiveStorageShopId = (shopId: string, persistLocalStorage: boolean = true): void => {
   const clean = (shopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
   _activeShopId = clean;
+  if (!persistLocalStorage) return;
   try {
     localStorage.setItem(ACTIVE_SHOP_ID_KEY, clean);
   } catch {
@@ -368,9 +369,10 @@ const isDefaultLogoSentinel = (url?: string | null): boolean => {
   return !clean || clean === '/logo.jpg' || clean === '/quick-bill-logo.png';
 };
 
-export const getStoredCustomLogo = (): string | null => {
+export const getStoredCustomLogo = (shopIdOverride?: string): string | null => {
   try {
-    const custom = localStorage.getItem(scopedKey(CUSTOM_LOGO_KEY));
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    const custom = localStorage.getItem(scopedKey(CUSTOM_LOGO_KEY, sid));
     if (custom && !isDefaultLogoSentinel(custom)) {
       return custom.trim();
     }
@@ -380,27 +382,30 @@ export const getStoredCustomLogo = (): string | null => {
   return null;
 };
 
-export const saveStoredCustomLogo = (logoUrl: string): void => {
+export const saveStoredCustomLogo = (logoUrl: string, shopIdOverride?: string): void => {
   try {
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
     if (logoUrl && !isDefaultLogoSentinel(logoUrl)) {
-      localStorage.setItem(scopedKey(CUSTOM_LOGO_KEY), logoUrl.trim());
+      localStorage.setItem(scopedKey(CUSTOM_LOGO_KEY, sid), logoUrl.trim());
     }
   } catch (e) {
     console.error('Failed to save custom logo to localStorage', e);
   }
 };
 
-export const clearStoredCustomLogo = (): void => {
+export const clearStoredCustomLogo = (shopIdOverride?: string): void => {
   try {
-    localStorage.removeItem(scopedKey(CUSTOM_LOGO_KEY));
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    localStorage.removeItem(scopedKey(CUSTOM_LOGO_KEY, sid));
   } catch (e) {
     console.error('Failed to remove custom logo from localStorage', e);
   }
 };
 
-export const getStoredCustomPaymentQr = (): string | null => {
+export const getStoredCustomPaymentQr = (shopIdOverride?: string): string | null => {
   try {
-    const custom = localStorage.getItem(scopedKey(CUSTOM_PAYMENT_QR_KEY));
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    const custom = localStorage.getItem(scopedKey(CUSTOM_PAYMENT_QR_KEY, sid));
     if (custom && custom.trim()) {
       return custom.trim();
     }
@@ -410,19 +415,21 @@ export const getStoredCustomPaymentQr = (): string | null => {
   return null;
 };
 
-export const saveStoredCustomPaymentQr = (qrUrl: string): void => {
+export const saveStoredCustomPaymentQr = (qrUrl: string, shopIdOverride?: string): void => {
   try {
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
     if (qrUrl && qrUrl.trim()) {
-      localStorage.setItem(scopedKey(CUSTOM_PAYMENT_QR_KEY), qrUrl.trim());
+      localStorage.setItem(scopedKey(CUSTOM_PAYMENT_QR_KEY, sid), qrUrl.trim());
     }
   } catch (e) {
     console.error('Failed to save custom payment QR to localStorage', e);
   }
 };
 
-export const clearStoredCustomPaymentQr = (): void => {
+export const clearStoredCustomPaymentQr = (shopIdOverride?: string): void => {
   try {
-    localStorage.removeItem(scopedKey(CUSTOM_PAYMENT_QR_KEY));
+    const sid = (shopIdOverride || _activeShopId || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    localStorage.removeItem(scopedKey(CUSTOM_PAYMENT_QR_KEY, sid));
   } catch (e) {
     console.error('Failed to remove custom payment QR from localStorage', e);
   }
@@ -726,8 +733,8 @@ export const saveStoredBalancePools = (pools: BalanceTransferPools): void => {
 // --------------------------------------------------------
 // Settings Storage with Robust Custom Logo Preservation
 // --------------------------------------------------------
-export const getDefaultBaseSettingsForCurrentShop = (): ShopSettings => {
-  const sid = getActiveStorageShopId();
+export const getDefaultBaseSettingsForShop = (shopId?: string): ShopSettings => {
+  const sid = (shopId || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
   if (sid === DEFAULT_MAIN_SHOP_ID) {
     return DEFAULT_SHOP_SETTINGS;
   }
@@ -735,27 +742,47 @@ export const getDefaultBaseSettingsForCurrentShop = (): ShopSettings => {
   if (tenant) {
     return buildDefaultShopSettingsForTenant(tenant);
   }
-  return {
-    ...DEFAULT_SHOP_SETTINGS,
+  return buildDefaultShopSettingsForTenant({
+    id: sid,
+    slotNumber: 2,
     shopName: `Shop (${sid})`,
-    crNumber: '',
-    vatAccountNumber: '',
-    enableVat: false,
-  };
+    ownerEmail: '',
+    status: 'active',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
 };
 
-export const getStoredSettings = (): ShopSettings => {
-  const customLogo = getStoredCustomLogo();
-  const customQr = getStoredCustomPaymentQr();
-  const baseDefaults = getDefaultBaseSettingsForCurrentShop();
+export const getDefaultBaseSettingsForCurrentShop = (): ShopSettings => {
+  return getDefaultBaseSettingsForShop(getActiveStorageShopId());
+};
+
+export const hasStoredSettingsForShop = (shopId?: string): boolean => {
   try {
-    const saved = localStorage.getItem(scopedKey(SETTINGS_KEY));
+    if (typeof localStorage === 'undefined') return false;
+    const sid = (shopId || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    return Boolean(localStorage.getItem(scopedKey(SETTINGS_KEY, sid)));
+  } catch {
+    return false;
+  }
+};
+
+export const getStoredSettings = (shopIdOverride?: string): ShopSettings => {
+  const sid = (shopIdOverride || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+  const customLogo = getStoredCustomLogo(sid);
+  const customQr = getStoredCustomPaymentQr(sid);
+  const baseDefaults = getDefaultBaseSettingsForShop(sid);
+  try {
+    const saved = localStorage.getItem(scopedKey(SETTINGS_KEY, sid));
     if (saved) {
       const parsed = JSON.parse(saved);
+      const parsedLogo = typeof parsed.logoUrl === 'string' ? parsed.logoUrl.trim() : '';
+      const sanitizedParsedLogo =
+        sid !== DEFAULT_MAIN_SHOP_ID && parsedLogo === '/logo.jpg' ? '' : parsedLogo;
       const activeLogo =
-        parsed.logoUrl && !isDefaultLogoSentinel(parsed.logoUrl)
-          ? parsed.logoUrl
-          : customLogo || parsed.logoUrl || baseDefaults.logoUrl;
+        sanitizedParsedLogo && !isDefaultLogoSentinel(sanitizedParsedLogo)
+          ? sanitizedParsedLogo
+          : customLogo || sanitizedParsedLogo || baseDefaults.logoUrl;
       const activeQr =
         typeof parsed.paymentQrUrl === 'string'
           ? parsed.paymentQrUrl.trim()
@@ -790,19 +817,26 @@ export const getStoredSettings = (): ShopSettings => {
   };
 };
 
-export const saveStoredSettings = (settings: ShopSettings): void => {
+export const saveStoredSettings = (settings: ShopSettings, shopIdOverride?: string): void => {
   try {
-    if (settings.logoUrl && !isDefaultLogoSentinel(settings.logoUrl)) {
-      saveStoredCustomLogo(settings.logoUrl);
-    } else if (isDefaultLogoSentinel(settings.logoUrl)) {
-      clearStoredCustomLogo();
+    const sid = (shopIdOverride || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+    const sanitizedLogo =
+      sid !== DEFAULT_MAIN_SHOP_ID && (settings.logoUrl || '').trim() === '/logo.jpg'
+        ? '/quick-bill-logo.png'
+        : settings.logoUrl;
+    const settingsToPersist: ShopSettings =
+      sanitizedLogo !== settings.logoUrl ? { ...settings, logoUrl: sanitizedLogo } : settings;
+    if (settingsToPersist.logoUrl && !isDefaultLogoSentinel(settingsToPersist.logoUrl)) {
+      saveStoredCustomLogo(settingsToPersist.logoUrl, sid);
+    } else if (isDefaultLogoSentinel(settingsToPersist.logoUrl)) {
+      clearStoredCustomLogo(sid);
     }
-    if (settings.paymentQrUrl && settings.paymentQrUrl.trim()) {
-      saveStoredCustomPaymentQr(settings.paymentQrUrl);
+    if (settingsToPersist.paymentQrUrl && settingsToPersist.paymentQrUrl.trim()) {
+      saveStoredCustomPaymentQr(settingsToPersist.paymentQrUrl, sid);
     } else {
-      clearStoredCustomPaymentQr();
+      clearStoredCustomPaymentQr(sid);
     }
-    persistMirroredDataset(scopedKey(SETTINGS_KEY), settings);
+    persistMirroredDataset(scopedKey(SETTINGS_KEY, sid), settingsToPersist);
   } catch (e) {
     console.error('Failed to save settings to localStorage', e);
   }

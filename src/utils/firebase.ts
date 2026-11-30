@@ -104,9 +104,14 @@ import {
   normalizeShop1TenantEmail,
 } from './rbac';
 import {
+  normalizeVerifyBaseUrl,
+  setGlobalPublicVerifyBaseUrl,
+} from './vatQrGenerator';
+import {
   DEFAULT_BALANCE_POOLS,
   getActiveStorageShopId,
   getDefaultBaseSettingsForCurrentShop,
+  getDefaultBaseSettingsForShop,
   getStoredCustomLogo,
   getStoredCustomPaymentQr,
   getDeletedInventoryIds,
@@ -953,15 +958,20 @@ export function subscribeToSettings(
   return onSnapshot(
     docRef,
     (snapshot) => {
-      const baseDefaults = getDefaultBaseSettingsForCurrentShop();
+      const baseDefaults = getDefaultBaseSettingsForShop(shopId);
       if (snapshot.exists()) {
         const remote = snapshot.data() as ShopSettings;
-        const customLogo = getStoredCustomLogo();
-        const customQr = getStoredCustomPaymentQr();
+        const customLogo = getStoredCustomLogo(shopId);
+        const customQr = getStoredCustomPaymentQr(shopId);
+        const rawRemoteLogo = typeof remote.logoUrl === 'string' ? remote.logoUrl.trim() : '';
+        const sanitizedRemoteLogo =
+          shopId !== DEFAULT_MAIN_SHOP_ID && rawRemoteLogo === '/logo.jpg' ? '' : rawRemoteLogo;
         const activeLogo =
-          remote.logoUrl && remote.logoUrl !== '/logo.jpg' && remote.logoUrl !== '/quick-bill-logo.png'
-            ? remote.logoUrl
-            : customLogo || remote.logoUrl || baseDefaults.logoUrl;
+          sanitizedRemoteLogo &&
+          sanitizedRemoteLogo !== '/logo.jpg' &&
+          sanitizedRemoteLogo !== '/quick-bill-logo.png'
+            ? sanitizedRemoteLogo
+            : customLogo || sanitizedRemoteLogo || baseDefaults.logoUrl;
         const activeQr =
           typeof remote.paymentQrUrl === 'string'
             ? remote.paymentQrUrl.trim()
@@ -3262,16 +3272,19 @@ export async function syncFullRestore(backup: {
   }
 
   if (backup.settings) {
-    const customLogo = getStoredCustomLogo();
-    const baseDefaults = getDefaultBaseSettingsForCurrentShop();
+    const customLogo = getStoredCustomLogo(shopId);
+    const baseDefaults = getDefaultBaseSettingsForShop(shopId);
+    const rawBackupLogo = typeof backup.settings.logoUrl === 'string' ? backup.settings.logoUrl.trim() : '';
+    const sanitizedBackupLogo =
+      shopId !== DEFAULT_MAIN_SHOP_ID && rawBackupLogo === '/logo.jpg' ? '' : rawBackupLogo;
     const finalSettings: ShopSettings = {
       ...backup.settings,
       logoUrl:
-        backup.settings.logoUrl &&
-        backup.settings.logoUrl !== '/logo.jpg' &&
-        backup.settings.logoUrl !== '/quick-bill-logo.png'
-          ? backup.settings.logoUrl
-          : customLogo || backup.settings.logoUrl || baseDefaults.logoUrl || DEFAULT_SHOP_SETTINGS.logoUrl,
+        sanitizedBackupLogo &&
+        sanitizedBackupLogo !== '/logo.jpg' &&
+        sanitizedBackupLogo !== '/quick-bill-logo.png'
+          ? sanitizedBackupLogo
+          : customLogo || sanitizedBackupLogo || baseDefaults.logoUrl || (shopId === DEFAULT_MAIN_SHOP_ID ? DEFAULT_SHOP_SETTINGS.logoUrl : '/quick-bill-logo.png'),
       updatedAt: new Date().toISOString(),
     };
     await enqueueSet('settings', 'shop_settings', finalSettings);
@@ -3605,3 +3618,155 @@ export async function pullShopSnapshotOnce(
     }
   }
 }
+
+// -------------------------------------------------------------
+// GLOBAL VAT QR VERIFICATION LINK (SUPER ADMIN) & PUBLIC SHOP BRANDING
+// -------------------------------------------------------------
+export function subscribeToGlobalVerifyConfig(
+  onUpdate: (url: string) => void,
+  onError?: (err: any) => void
+): () => void {
+  const docRef = doc(db, 'globalConfig', 'public_verify');
+  return onSnapshot(
+    docRef,
+    (snapshot) => {
+      if (snapshot.exists()) {
+        const data = snapshot.data() as { publicVerifyBaseUrl?: string };
+        const normalized = setGlobalPublicVerifyBaseUrl(data?.publicVerifyBaseUrl || '');
+        onUpdate(normalized);
+      } else {
+        onUpdate(setGlobalPublicVerifyBaseUrl(''));
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, 'globalConfig/public_verify');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function syncSaveGlobalVerifyUrl(rawUrl: string): Promise<string> {
+  const normalized = normalizeVerifyBaseUrl(rawUrl);
+  setGlobalPublicVerifyBaseUrl(normalized);
+  const payload = cleanForFirestore({
+    id: 'public_verify',
+    publicVerifyBaseUrl: normalized,
+    updatedAt: new Date().toISOString(),
+  });
+  await executeOfflineMutation(
+    {
+      shopId: '__global__',
+      collection: 'globalConfig',
+      docId: 'public_verify',
+      action: 'upsert',
+      payload,
+    },
+    async () => {
+      try {
+        await setDoc(doc(db, 'globalConfig', 'public_verify'), payload, { merge: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'globalConfig/public_verify');
+        throw err;
+      }
+    }
+  );
+  return normalized;
+}
+
+export async function syncPublicShopBranding(
+  shopId: string,
+  shopName: string,
+  logoUrl?: string
+): Promise<void> {
+  const cleanShopId = (shopId || '').trim();
+  if (!cleanShopId || !/^[a-zA-Z0-9_\-]+$/.test(cleanShopId) || cleanShopId.length > 128) {
+    return;
+  }
+  const cleanShopName = (shopName || 'Shop').trim().slice(0, 250) || 'Shop';
+  const rawLogo = typeof logoUrl === 'string' ? logoUrl.trim() : '';
+  const sanitizedLogo =
+    cleanShopId !== DEFAULT_MAIN_SHOP_ID && rawLogo === '/logo.jpg'
+      ? '/quick-bill-logo.png'
+      : rawLogo;
+  const safeLogo = sanitizedLogo.length <= 480000 ? sanitizedLogo : '';
+  const payload = cleanForFirestore({
+    id: cleanShopId,
+    shopName: cleanShopName,
+    logoUrl: safeLogo,
+    updatedAt: new Date().toISOString(),
+  });
+  try {
+    await setDoc(doc(db, 'publicShopBranding', cleanShopId), payload, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `publicShopBranding/${cleanShopId}`);
+  }
+}
+
+export async function fetchPublicShopBranding(
+  shopId: string
+): Promise<{ shopName: string; logoUrl: string } | null> {
+  const cleanShopId = (shopId || '').trim();
+  if (!cleanShopId || !/^[a-zA-Z0-9_\-]+$/.test(cleanShopId) || cleanShopId.length > 128) {
+    return null;
+  }
+
+  const isMainShop = cleanShopId === DEFAULT_MAIN_SHOP_ID;
+  const sanitizeLogo = (raw?: string): string => {
+    const clean = (raw || '').trim();
+    if (!isMainShop && clean === '/logo.jpg') return '';
+    return clean;
+  };
+
+  let pubShopName = '';
+  let pubLogoUrl = '';
+  let settingsShopName = '';
+  let settingsLogoUrl = '';
+  let hasSettingsDoc = false;
+
+  const [pubResult, settingsResult] = await Promise.allSettled([
+    getDoc(doc(db, 'publicShopBranding', cleanShopId)),
+    getDoc(getShopDocRef('settings', 'shop_settings', cleanShopId)),
+  ]);
+
+  if (pubResult.status === 'fulfilled') {
+    const pubSnap = pubResult.value;
+    if (pubSnap.exists()) {
+      const data = pubSnap.data() as { shopName?: string; logoUrl?: string };
+      pubShopName = (data?.shopName || '').trim();
+      pubLogoUrl = sanitizeLogo(data?.logoUrl);
+    }
+  } else {
+    handleFirestoreError(pubResult.reason, OperationType.GET, `publicShopBranding/${cleanShopId}`);
+  }
+
+  if (settingsResult.status === 'fulfilled') {
+    const settingsSnap = settingsResult.value;
+    if (settingsSnap.exists()) {
+      hasSettingsDoc = true;
+      const sData = settingsSnap.data() as { shopName?: string; logoUrl?: string };
+      settingsShopName = (sData?.shopName || '').trim();
+      settingsLogoUrl = sanitizeLogo(sData?.logoUrl);
+    }
+  } else {
+    handleFirestoreError(settingsResult.reason, OperationType.GET, `shop:${cleanShopId}/settings/shop_settings`);
+  }
+
+  let shopName = settingsShopName || pubShopName;
+  const logoUrl = hasSettingsDoc ? (settingsLogoUrl || (isMainShop ? pubLogoUrl : '')) : pubLogoUrl;
+
+  if (!shopName) {
+    try {
+      const tenantSnap = await getDoc(doc(db, 'shopTenants', cleanShopId));
+      if (tenantSnap.exists()) {
+        const tData = tenantSnap.data() as { shopName?: string };
+        if (tData?.shopName) shopName = tData.shopName.trim();
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `shopTenants/${cleanShopId}`);
+    }
+  }
+
+  if (!shopName && !logoUrl) return null;
+  return { shopName, logoUrl };
+}
+

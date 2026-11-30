@@ -77,6 +77,8 @@ interface ShopSettingsViewProps {
   onSetLanguage?: (lang: Language) => void;
   canManageSettings?: boolean;
   activeShopId?: string;
+  globalPublicVerifyUrl?: string;
+  isSuperAdmin?: boolean;
 }
 
 export type SettingsCategoryTab = 'shop' | 'vat' | 'print' | 'whatsapp' | 'language' | 'all';
@@ -137,6 +139,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
   onSetLanguage,
   canManageSettings = true,
   activeShopId,
+  globalPublicVerifyUrl = '',
 }) => {
   const effectiveShopId = (activeShopId || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
   const activeLang: Language = language === 'bn' ? 'bn' : 'en';
@@ -1085,81 +1088,81 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       </p>
                     </div>
 
-                    {/* 8. VAT QR Scan Mode (Offline QR Scanner vs Public Website Link) */}
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-slate-900">
-                          Invoice VAT QR Scan Mode
-                        </label>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                          {(formData.vatQrFormat || 'auto') === 'text'
-                            ? 'Plain Text (QR Scanner)'
-                            : (formData.publicVerifyBaseUrl || '').trim() ||
-                                (typeof window !== 'undefined' &&
-                                  !/\.run\.app$|localhost|127\.0\.0\.1/i.test(window.location.hostname))
-                              ? 'Web Link (iPhone Camera + QR)'
-                              : 'Auto: Plain Text (Preview/Local)'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, vatQrFormat: 'auto' })}
-                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                            (formData.vatQrFormat || 'auto') !== 'text'
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="text-xs font-bold">Smart Auto (Web Link on Live Domain / Text Offline)</div>
-                          <div
-                            className={`text-[10.5px] mt-0.5 ${
-                              (formData.vatQrFormat || 'auto') !== 'text' ? 'text-emerald-100' : 'text-slate-500'
-                            }`}
-                          >
-                            Uses Plain Text now (works in QR Scanners), and auto-switches to clickable Safari link when hosted on a public domain.
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, vatQrFormat: 'text' })}
-                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                            formData.vatQrFormat === 'text'
-                              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="text-xs font-bold">Always Offline Plain Text QR</div>
-                          <div
-                            className={`text-[10.5px] mt-0.5 ${
-                              formData.vatQrFormat === 'text' ? 'text-slate-300' : 'text-slate-500'
-                            }`}
-                          >
-                            Always embeds full Shop, VAT TRN, Invoice &amp; Bill amounts directly inside QR text.
-                          </div>
-                        </button>
-                      </div>
-
-                      {(formData.vatQrFormat || 'auto') !== 'text' && (
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Public Website URL for iPhone Direct Camera (e.g. Netlify Site URL)
+                    {/* 8. VAT QR Scan Mode (Super Admin sets global Netlify link once for all shops) */}
+                    <div className="pt-3 border-t border-emerald-200/70">
+                      <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-slate-900">
+                            {isBn ? 'ভ্যাট QR স্ক্যান মোড (A4 ও রিসিট)' : 'VAT QR Scan Mode (A4 & Receipts)'}
                           </label>
-                          <input
-                            type="url"
-                            value={formData.publicVerifyBaseUrl || ''}
-                            onChange={(e) =>
-                              setFormData({ ...formData, publicVerifyBaseUrl: e.target.value })
-                            }
-                            placeholder="https://your-shop.netlify.app"
-                            className="w-full text-xs font-mono rounded-xl border border-slate-300 px-3 py-2 bg-white text-slate-900 focus:ring-2 focus:ring-emerald-500"
-                          />
-                          <p className="text-[10.5px] text-slate-500 mt-1 leading-relaxed">
-                            iPhone&apos;s built-in Camera only opens full invoice details for public HTTPS links (plain-text QRs only trigger iPhone number/CR detection unless opened in a QR Scanner app). Enter your live Netlify/custom domain above — or leave blank to use Plain-Text QR cleanly without AI Studio security cookie errors.
-                          </p>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            {(formData.vatQrFormat || 'auto') === 'text'
+                              ? 'Plain Text (Offline)'
+                              : (globalPublicVerifyUrl || '').trim() ||
+                                  (typeof window !== 'undefined' &&
+                                    !/\.run\.app$|localhost|127\.0\.0\.1/i.test(window.location.hostname))
+                                ? 'Netlify Web Link + Shop Logo ✓'
+                                : 'Auto: Plain Text (Local)'}
+                          </span>
                         </div>
-                      )}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, vatQrFormat: 'auto' })}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              (formData.vatQrFormat || 'auto') !== 'text'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">Smart Auto (Netlify Web Link / Offline Text)</div>
+                            <div
+                              className={`text-[10.5px] mt-0.5 ${
+                                (formData.vatQrFormat || 'auto') !== 'text' ? 'text-emerald-100' : 'text-slate-500'
+                              }`}
+                            >
+                              Uses the global Netlify verification link so scanning displays this shop&apos;s Name, Logo, Invoice &amp; VAT details (customer details hidden).
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, vatQrFormat: 'text' })}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              formData.vatQrFormat === 'text'
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">Always Offline Plain Text QR</div>
+                            <div
+                              className={`text-[10.5px] mt-0.5 ${
+                                formData.vatQrFormat === 'text' ? 'text-slate-300' : 'text-slate-500'
+                              }`}
+                            >
+                              Embeds Shop, Invoice Ref, Items, VAT &amp; Totals directly inside QR text (customer hidden).
+                            </div>
+                          </button>
+                        </div>
+
+                        {(formData.vatQrFormat || 'auto') !== 'text' && (
+                          <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-700">
+                              {isBn ? 'গ্লোবাল ভেরিফিকেশন লিংক (Super Admin নির্ধারিত):' : 'Global Verification Link (Managed by Super Admin):'}
+                            </span>
+                            {(globalPublicVerifyUrl || '').trim() ? (
+                              <span className="font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                {globalPublicVerifyUrl}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-amber-700">
+                                {isBn ? 'সুপার অ্যাডমিন প্যানেল থেকে সেট করা হয়নি' : 'Set once in Super Admin Panel (falls back to live domain)'}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
+
                   </div>
                 )}
 
@@ -3320,6 +3323,7 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                           paymentStatus: 'Paid',
                         }}
                         settings={formData}
+                        shopId={effectiveShopId}
                         size={96}
                       />
                       <span className="text-[7px] font-bold text-slate-700 mt-0.5">
@@ -3505,7 +3509,7 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                       </div>
                     </div>
 
-                    {/* Bottom Grid: VAT QR + Summary Card */}
+                    {/* Bottom Grid: VAT QR (only when VAT enabled) or Summary + Totals Card */}
                     <div className="grid grid-cols-12 gap-2 items-stretch">
                       <div
                         className="col-span-6 p-2 rounded border flex items-center gap-2"
@@ -3529,6 +3533,7 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                                   paymentStatus: 'Paid',
                                 }}
                                 settings={formData}
+                                shopId={effectiveShopId}
                                 size={64}
                               />
                             </div>
@@ -3537,13 +3542,18 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                                 VAT VERIFICATION QR
                               </p>
                               <p className="truncate">Ref: INV-2026-0042</p>
-                              <p>VAT ({vatRate}%): {sampleTax.toFixed(currencyDecimals)}</p>
+                              <p>
+                                VAT ({vatRate}%): {sampleTax.toFixed(currencyDecimals)}
+                              </p>
                             </div>
                           </>
                         ) : (
-                          <div className="text-[7px] text-slate-500">
-                            <p className="font-bold text-slate-700 mb-0.5">Warranty &amp; Terms</p>
-                            <p className="line-clamp-3">{formData.warrantyPolicy}</p>
+                          <div className="text-[6.5px] text-slate-600 space-y-0.5 min-w-0 w-full">
+                            <p className="font-black uppercase" style={{ color: pal.cardLabel }}>
+                              INVOICE SUMMARY &amp; VERIFICATION
+                            </p>
+                            <p className="truncate">Ref: INV-2026-0042 • Card</p>
+                            <p>Total: {sampleTotal.toFixed(currencyDecimals)} {curInfo.short} (Paid)</p>
                           </div>
                         )}
                       </div>

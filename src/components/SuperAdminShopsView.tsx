@@ -25,6 +25,8 @@ import {
   AlertTriangle,
   Wifi,
   Zap,
+  Globe,
+  QrCode,
 } from 'lucide-react';
 import { AppUserAccount, AuthSession, ShopCountry, ShopTenant } from '../types';
 import { Language } from '../utils/i18n';
@@ -53,6 +55,8 @@ interface SuperAdminShopsViewProps {
   onDeleteShop: (shopId: string) => Promise<void> | void;
   onSaveUser: (user: AppUserAccount, plainPassword?: string) => Promise<void> | void;
   onSwitchShop: (shopId: string) => void;
+  globalPublicVerifyUrl?: string;
+  onSaveGlobalPublicVerifyUrl?: (url: string) => Promise<void> | void;
 }
 
 export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
@@ -65,8 +69,32 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
   onDeleteShop,
   onSaveUser,
   onSwitchShop,
+  globalPublicVerifyUrl = '',
+  onSaveGlobalPublicVerifyUrl,
 }) => {
   const isBn = language === 'bn';
+
+  const [globalVerifyInput, setGlobalVerifyInput] = useState<string>(globalPublicVerifyUrl || '');
+  const [isSavingGlobalVerify, setIsSavingGlobalVerify] = useState(false);
+  const [globalVerifySaved, setGlobalVerifySaved] = useState(false);
+
+  React.useEffect(() => {
+    setGlobalVerifyInput(globalPublicVerifyUrl || '');
+  }, [globalPublicVerifyUrl]);
+
+  const handleSaveGlobalVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveGlobalPublicVerifyUrl) return;
+    setIsSavingGlobalVerify(true);
+    setGlobalVerifySaved(false);
+    try {
+      await onSaveGlobalPublicVerifyUrl(globalVerifyInput.trim());
+      setGlobalVerifySaved(true);
+      setTimeout(() => setGlobalVerifySaved(false), 3000);
+    } finally {
+      setIsSavingGlobalVerify(false);
+    }
+  };
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingShop, setEditingShop] = useState<ShopTenant | null>(null);
@@ -706,6 +734,65 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Super Admin Global VAT QR Netlify Link Card */}
+      <form
+        onSubmit={handleSaveGlobalVerifySubmit}
+        className="bg-white rounded-3xl border border-emerald-200 p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+      >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+            <QrCode className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-black text-slate-900">
+                {isBn
+                  ? 'গ্লোবাল ভ্যাট QR নেটলিফাই ভেরিফিকেশন লিংক (সব দোকানের জন্য)'
+                  : 'Global VAT QR Netlify Verification URL (All Shops)'}
+              </h2>
+              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                {isBn ? 'শুধুমাত্র সুপার অ্যাডমিন' : 'Super Admin Only'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              {isBn
+                ? 'এখানে একবার আপনার লাইভ Netlify ওয়েবসাইট লিংক সেভ করলে সব দোকানের VAT চালু থাকা ইনভয়েস QR স্ক্যান করলে ওই দোকানের নিজস্ব নাম ও লোগোসহ সম্পূর্ণ VAT ও ইনভয়েস ডিটেইলস দেখাবে (কাস্টমারের তথ্য হাইড থাকবে)।'
+                : 'Set your live Netlify app URL once here. Every shop with VAT enabled will automatically use this link on invoice QR codes, displaying that shop’s own Name, Logo, VAT & Invoice breakdown when scanned (with customer details hidden).'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 lg:w-[460px]">
+          <div className="relative flex-1">
+            <Globe className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="url"
+              value={globalVerifyInput}
+              onChange={(e) => setGlobalVerifyInput(e.target.value)}
+              placeholder="https://your-shop.netlify.app"
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 text-xs font-mono text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-slate-50 focus:bg-white"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isSavingGlobalVerify}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black shadow-sm cursor-pointer shrink-0 transition-all active:scale-95"
+          >
+            {globalVerifySaved ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isBn ? 'সেভ হয়েছে!' : 'Saved!'}</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-4 h-4" />
+                <span>{isSavingGlobalVerify ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...') : (isBn ? 'লিংক সেভ করুন' : 'Save Global Link')}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
 
       {/* Shops Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

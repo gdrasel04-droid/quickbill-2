@@ -245,7 +245,7 @@ export const createInstantInvoiceCanvas = (
   totalsH += 14;
 
   const showVatQr = shouldShowVatQr(settings, invoice);
-  const leftVerifyH = showVatQr ? 196 : 150;
+  const leftVerifyH = 196;
   const bottomSplitH = Math.max(totalsH, leftVerifyH);
 
   // Measure Terms Blocks
@@ -854,24 +854,39 @@ export const createInstantInvoiceCanvas = (
     ctx.fillText('INVOICE SUMMARY & VERIFICATION', margin + 14, y + 20);
 
     const summaryRows: Array<[string, string]> = [
-      ['Invoice Reference:', invoice.id],
+      ['Invoice Ref:', invoice.id],
       ['Payment Method:', invoice.paymentMethod || 'Cash'],
-      ['Total Amount:', `${b.grandTotal.toFixed(decimals)} ${currShort}`],
+      ['Total Items:', `${b.items.reduce((s, it) => s + it.qty, 0)} Units`],
       ['Paid / Due:', `${b.paidAmount.toFixed(decimals)} ${currShort} / ${b.dueAmount.toFixed(decimals)} ${currShort}`],
       ['Staff / Salesman:', b.staffName],
     ];
-    let sY = y + 44;
+    let sY = y + 40;
     summaryRows.forEach(([lbl, val]) => {
       ctx.fillStyle = '#64748b';
-      ctx.font = `10px ${FONT_SANS}`;
+      ctx.font = `9.5px ${FONT_SANS}`;
       ctx.fillText(lbl, margin + 14, sY);
-      ctx.textAlign = 'right';
       ctx.fillStyle = '#0f172a';
       ctx.font = `bold 10px ${FONT_MONO}`;
-      ctx.fillText(val, margin + colW - 14, sY);
-      ctx.textAlign = 'left';
-      sY += 22;
+      ctx.fillText(val, margin + 128, sY, colW - 140);
+      sY += 24;
     });
+
+    const qFootY = y + bottomSplitH - 22;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(margin + 14, qFootY);
+    ctx.lineTo(margin + colW - 14, qFootY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = `9px ${FONT_SANS}`;
+    ctx.fillText(
+      `Official Electronic Invoice • ${b.shopName}`,
+      margin + 14,
+      y + bottomSplitH - 8,
+      colW - 28
+    );
   }
 
   // Right Card: Totals Box

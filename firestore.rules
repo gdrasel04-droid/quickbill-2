@@ -6,9 +6,34 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128;
     }
-    
+
+    function isValidStrictId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
+    }
+
+    // Global Super Admin VAT Verification URL Config Validation
+    function isValidGlobalVerifyConfig(data) {
+      return data.keys().hasAll(['id', 'publicVerifyBaseUrl'])
+        && data.keys().hasOnly(['id', 'publicVerifyBaseUrl', 'updatedAt'])
+        && data.id is string && data.id == 'public_verify'
+        && data.publicVerifyBaseUrl is string
+        && data.publicVerifyBaseUrl.size() <= 300
+        && data.publicVerifyBaseUrl.matches('^(https?://.+|)$')
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // Public Shop Branding Validation (Zero PII, Zero Financials — Name & Logo Only)
+    function isValidPublicShopBranding(data, shopId) {
+      return data.keys().hasAll(['id', 'shopName'])
+        && data.keys().hasOnly(['id', 'shopName', 'logoUrl', 'updatedAt'])
+        && data.id is string && data.id == shopId && data.id.size() > 0 && data.id.size() <= 128
+        && data.shopName is string && data.shopName.size() > 0 && data.shopName.size() <= 250
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500000))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     // Inventory Item Validation
@@ -800,6 +825,22 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if isValidId(paymentId) && isValidPartyPayment(incoming());
       allow delete: if isValidId(paymentId);
+    }
+
+    // Global VAT Verification Link Config (Set once by Super Admin for all shops)
+    match /globalConfig/{configId} {
+      allow get: if isValidStrictId(configId) && configId == 'public_verify';
+      allow list: if false;
+      allow create, update: if isValidStrictId(configId) && configId == 'public_verify' && isValidGlobalVerifyConfig(incoming());
+      allow delete: if false;
+    }
+
+    // Public Shop Name & Logo Branding for Customer VAT QR Verification Links
+    match /publicShopBranding/{shopId} {
+      allow get: if isValidStrictId(shopId);
+      allow list: if false;
+      allow create, update: if isValidStrictId(shopId) && isValidPublicShopBranding(incoming(), shopId);
+      allow delete: if isValidStrictId(shopId);
     }
 
     // Test connectivity document

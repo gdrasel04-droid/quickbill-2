@@ -674,6 +674,29 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "direction", "voucherNumber", "date", "partyName", "amount", "paymentMethod"]
+    },
+    "GlobalVerifyConfig": {
+      "title": "GlobalVerifyConfig",
+      "description": "Global Super Admin configuration for the single shared Netlify VAT invoice verification URL across all shops",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "publicVerifyBaseUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "publicVerifyBaseUrl"]
+    },
+    "PublicShopBranding": {
+      "title": "PublicShopBranding",
+      "description": "Publicly readable minimal shop branding (name and logo only, zero PII or financials) for VAT QR invoice verification links",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "maxLength": 250 },
+        "logoUrl": { "type": "string", "maxLength": 500000 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "shopName"]
     }
   },
   "firestore": {
@@ -856,6 +879,14 @@
     "/partyPayments/{paymentId}": {
       "schema": "PartyPaymentRecord",
       "description": "Payment In and Payment Out records for Shop 1"
+    },
+    "/globalConfig/{configId}": {
+      "schema": "GlobalVerifyConfig",
+      "description": "Global verification link set once by Super Admin for all shops"
+    },
+    "/publicShopBranding/{shopId}": {
+      "schema": "PublicShopBranding",
+      "description": "Public shop name and logo displayed when a customer scans a VAT invoice QR"
     },
     "/test/{testId}": {
       "schema": {

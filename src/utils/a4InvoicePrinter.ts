@@ -328,12 +328,12 @@ export function buildA4InvoiceDocument(
       <div class="bottom-split">
         <div class="qr-card">
           ${
-            vatQrDataUrl
+            showVatQr
               ? `
             <div>
               <div class="qr-title">VAT VERIFICATION QR</div>
               <div class="qr-body">
-                <img src="${vatQrDataUrl}" alt="VAT Verification QR" class="qr-img" />
+                ${vatQrDataUrl ? `<img src="${vatQrDataUrl}" alt="VAT Verification QR" class="qr-img" />` : ''}
                 <div class="qr-details">
                   <div>${escapeHtml(b.countryLabels.taxShort)} (TRN): <strong>${escapeHtml(b.vatTrn || 'N/A')}</strong></div>
                   <div>Invoice Ref: <strong>${escapeHtml(invoice.id)}</strong></div>
@@ -348,12 +348,15 @@ export function buildA4InvoiceDocument(
               : `
             <div>
               <div class="qr-title">INVOICE SUMMARY &amp; VERIFICATION</div>
-              <div class="stat-row"><span>Invoice Reference:</span><strong style="font-family:monospace;">${escapeHtml(invoice.id)}</strong></div>
-              <div class="stat-row"><span>Payment Method:</span><strong>${escapeHtml(invoice.paymentMethod || 'Cash')}</strong></div>
-              <div class="stat-row"><span>Total Amount:</span><strong style="font-family:monospace;">${b.grandTotal.toFixed(decimals)} ${escapeHtml(currShort)}</strong></div>
-              <div class="stat-row"><span>Paid / Due:</span><strong style="font-family:monospace;">${b.paidAmount.toFixed(decimals)} / ${b.dueAmount.toFixed(decimals)} ${escapeHtml(currShort)}</strong></div>
+              <div class="qr-details" style="margin-top:4px;">
+                <div style="margin-bottom:4px;">Invoice Ref: <strong>${escapeHtml(invoice.id)}</strong></div>
+                <div style="margin-bottom:4px;">Payment Method: <strong>${escapeHtml(invoice.paymentMethod || 'Cash')}</strong></div>
+                <div style="margin-bottom:4px;">Total Items: <strong>${b.items.reduce((s, it) => s + it.qty, 0)} Units</strong></div>
+                <div style="margin-bottom:4px;">Paid / Due: <strong>${b.paidAmount.toFixed(decimals)} ${escapeHtml(currShort)} / ${b.dueAmount.toFixed(decimals)} ${escapeHtml(currShort)}</strong></div>
+                <div>Staff: <strong>${escapeHtml(b.staffName)}</strong></div>
+              </div>
             </div>
-            <div class="qr-legal">Issued by ${escapeHtml(b.shopName)} &bull; Staff: ${escapeHtml(b.staffName)}</div>
+            <div class="qr-legal">Official Electronic Invoice &bull; ${escapeHtml(b.shopName)}</div>
           `
           }
         </div>

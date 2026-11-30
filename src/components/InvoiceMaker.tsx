@@ -2502,7 +2502,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                       </div>
                       <div className="flex items-center gap-3">
                         <div className="p-1 bg-white border border-slate-300 rounded-lg shrink-0">
-                          <VatQrCodeView invoice={currentInvoice} settings={settings} size={108} />
+                          <VatQrCodeView invoice={currentInvoice} settings={settings} shopId={getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID} size={108} />
                         </div>
                         <div className="text-[10.5px] space-y-1 text-slate-600 min-w-0 print:text-[8.5px]">
                           <div>
@@ -2546,37 +2546,40 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                   </>
                 ) : (
                   <>
-                    <div className="space-y-1.5 text-xs print:text-[9.5px]">
+                    <div>
                       <div className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wide mb-2">
                         INVOICE SUMMARY &amp; VERIFICATION
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Invoice Reference:</span>
-                        <strong className="font-mono text-slate-900">{invoice.id}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Payment Method:</span>
-                        <strong className="text-slate-900">{invoice.paymentMethod || 'Cash'}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Total Amount:</span>
-                        <strong className="font-mono text-slate-900">
-                          {a4Breakdown.grandTotal.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}
-                        </strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-500">Paid / Due:</span>
-                        <strong className="font-mono text-slate-900">
-                          {a4Breakdown.paidAmount.toFixed(currencyDecimals)} /{' '}
-                          {a4Breakdown.dueAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}
-                        </strong>
-                      </div>
-                      <div className="pt-2">
-                        <BarcodeView value={invoice.id} height={24} width={1.1} fontSize={9} displayValue={true} />
+                      <div className="text-[11px] space-y-1.5 text-slate-600 print:text-[9px]">
+                        <div className="flex justify-between gap-2">
+                          <span>Invoice Ref:</span>
+                          <strong className="font-mono text-slate-900">{invoice.id}</strong>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>Payment Method:</span>
+                          <strong className="text-slate-900">{invoice.paymentMethod || 'Cash'}</strong>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>Total Items:</span>
+                          <strong className="font-mono text-slate-900">
+                            {a4Breakdown.items.reduce((s, it) => s + it.qty, 0)} Units
+                          </strong>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>Paid / Due:</span>
+                          <strong className="font-mono text-slate-900">
+                            {a4Breakdown.paidAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short} /{' '}
+                            {a4Breakdown.dueAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>Staff / Salesman:</span>
+                          <strong className="text-slate-900">{a4Breakdown.staffName}</strong>
+                        </div>
                       </div>
                     </div>
                     <div className="mt-3 pt-2 border-t border-slate-200 text-[9.5px] text-slate-500">
-                      Issued by {a4Breakdown.shopName} &bull; Staff: {a4Breakdown.staffName}
+                      Official Electronic Invoice &bull; {a4Breakdown.shopName}
                     </div>
                   </>
                 )}
@@ -3127,6 +3130,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                     <VatQrCodeView
                       invoice={currentInvoice}
                       settings={settings}
+                      shopId={getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID}
                       size={printFormat === 'thermal-58' ? 120 : 136}
                     />
                     <span className="text-[8.5px] font-bold mt-1">
@@ -3587,7 +3591,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <div style={{ padding: '4px', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', flexShrink: 0 }}>
-                      <VatQrCodeView invoice={currentInvoice} settings={settings} size={108} />
+                      <VatQrCodeView invoice={currentInvoice} settings={settings} shopId={getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID} size={108} />
                     </div>
                     <div style={{ fontSize: '9.5px', color: '#475569', lineHeight: 1.45 }}>
                       <div>{countryLabels.taxShort} (TRN): <strong style={{ display: 'block', fontFamily: 'monospace', color: '#0f172a' }}>{a4Breakdown.vatTrn || 'N/A'}</strong></div>
@@ -3604,20 +3608,39 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
               </>
             ) : (
               <>
-                <div style={{ fontSize: '10px', color: '#475569', lineHeight: 1.7 }}>
-                  <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>
+                <div>
+                  <div style={{ fontSize: '9.5px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '8px' }}>
                     INVOICE SUMMARY &amp; VERIFICATION
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Invoice Ref:</span><strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{invoice.id}</strong></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Payment Method:</span><strong style={{ color: '#0f172a' }}>{invoice.paymentMethod || 'Cash'}</strong></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Total Amount:</span><strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{a4Breakdown.grandTotal.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}</strong></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Paid / Due:</span><strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{a4Breakdown.paidAmount.toFixed(currencyDecimals)} / {a4Breakdown.dueAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}</strong></div>
-                  <div style={{ marginTop: '8px' }}>
-                    <BarcodeView value={invoice.id} height={24} width={1.1} fontSize={9} displayValue={true} />
+                  <div style={{ fontSize: '10px', color: '#475569', lineHeight: 1.7 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>Invoice Ref:</span>
+                      <strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>{invoice.id}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>Payment Method:</span>
+                      <strong style={{ color: '#0f172a' }}>{invoice.paymentMethod || 'Cash'}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>Total Items:</span>
+                      <strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>
+                        {a4Breakdown.items.reduce((s, it) => s + it.qty, 0)} Units
+                      </strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>Paid / Due:</span>
+                      <strong style={{ fontFamily: 'monospace', color: '#0f172a' }}>
+                        {a4Breakdown.paidAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short} / {a4Breakdown.dueAmount.toFixed(currencyDecimals)} {a4Breakdown.currInfo.short}
+                      </strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                      <span>Staff / Salesman:</span>
+                      <strong style={{ color: '#0f172a' }}>{a4Breakdown.staffName}</strong>
+                    </div>
                   </div>
                 </div>
                 <div style={{ borderTop: '1px solid #e2e8f0', marginTop: '10px', paddingTop: '6px', fontSize: '9px', color: '#64748b' }}>
-                  Issued by {a4Breakdown.shopName} &bull; Staff: {a4Breakdown.staffName}
+                  Official Electronic Invoice &bull; {a4Breakdown.shopName}
                 </div>
               </>
             )}

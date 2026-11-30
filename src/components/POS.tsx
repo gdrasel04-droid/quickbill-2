@@ -4589,6 +4589,7 @@ export const POS: React.FC<POSProps> = ({
                               paymentStatus: 'Paid',
                             }}
                             settings={settings}
+                            shopId={effectiveShopId}
                             size={120}
                           />
                           <span className="text-[8px] font-bold text-slate-700 mt-1">

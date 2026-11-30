@@ -7,24 +7,30 @@ import {
   MapPin,
   FileText,
   Calendar,
-  User,
   CreditCard,
+  UserCheck,
   Printer,
 } from 'lucide-react';
 import { DecodedVatVerifyPayload } from '../utils/vatQrGenerator';
+import { getCurrencyDecimals } from '../utils/helpers';
 
 interface PublicVatInvoiceVerifyViewProps {
   data: DecodedVatVerifyPayload;
   logoUrl?: string;
+  shopNameOverride?: string;
   onExitToApp?: () => void;
 }
 
 export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProps> = ({
   data,
-  logoUrl = '/logo.jpg',
+  logoUrl = '',
+  shopNameOverride = '',
 }) => {
-  const dueAmount = Math.max(0, +(data.total - data.paidAmount).toFixed(3));
+  const decimals = getCurrencyDecimals(data.currency);
+  const dueAmount = Math.max(0, +(data.total - data.paidAmount).toFixed(decimals));
   const isPaidFull = dueAmount <= 0.0001;
+  const displayShopName =
+    (shopNameOverride && shopNameOverride.trim()) || data.shopName || 'Shop';
 
   let formattedDate = data.dateIsoOrText;
   try {
@@ -77,20 +83,23 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
         {/* Shop Identity & VAT Details */}
         <div className="p-5 border-b border-slate-200 bg-slate-50/70 space-y-3">
           <div className="flex items-start gap-3.5">
-            <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
-              <img
-                src={logoUrl || '/logo.jpg'}
-                alt={data.shopName}
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = 'none';
-                }}
-              />
-              <Store className="w-6 h-6 text-slate-400" />
+            <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={displayShopName}
+                  className="w-full h-full object-contain p-1"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <Store className="w-7 h-7 text-emerald-700" />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <h1 className="text-base sm:text-lg font-black text-slate-900 uppercase leading-tight">
-                {data.shopName}
+                {displayShopName}
               </h1>
               {data.vatTrn && (
                 <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-black font-mono">
@@ -121,7 +130,7 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
           )}
         </div>
 
-        {/* Invoice Metadata */}
+        {/* Invoice Metadata (Customer details hidden for privacy) */}
         <div className="p-5 border-b border-slate-200 grid grid-cols-2 gap-3 text-xs">
           <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
             <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1 mb-0.5">
@@ -137,20 +146,22 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
             </div>
             <div className="font-semibold text-slate-900">{formattedDate}</div>
           </div>
-          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
-            <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1 mb-0.5">
-              <User className="w-3 h-3" />
-              <span>Customer</span>
-            </div>
-            <div className="font-bold text-slate-900">{data.customerName}</div>
-          </div>
-          <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+          <div className={`bg-slate-50 p-3 rounded-xl border border-slate-200/80 ${data.staffName ? '' : 'col-span-2'}`}>
             <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1 mb-0.5">
               <CreditCard className="w-3 h-3" />
               <span>Payment Method</span>
             </div>
             <div className="font-bold text-slate-900">{data.paymentMethod}</div>
           </div>
+          {data.staffName && (
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80">
+              <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1 mb-0.5">
+                <UserCheck className="w-3 h-3" />
+                <span>Staff / Salesman</span>
+              </div>
+              <div className="font-bold text-slate-900">{data.staffName}</div>
+            </div>
+          )}
         </div>
 
         {/* Itemized Summary (if available) */}
@@ -166,13 +177,18 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
                   className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-white text-xs"
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="font-bold text-slate-900">{item.name}</span>
+                    <div className="font-bold text-slate-900">{item.name}</div>
+                    {item.meta && (
+                      <div className="text-[10.5px] text-emerald-700 font-semibold mt-0.5">
+                        {item.meta}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 shrink-0 font-mono">
                     <span className="text-slate-500 font-bold">x{item.qty}</span>
                     {typeof item.total === 'number' && (
                       <span className="font-bold text-slate-900">
-                        {data.currency} {item.total.toFixed(3)}
+                        {data.currency} {item.total.toFixed(decimals)}
                       </span>
                     )}
                   </div>
@@ -182,12 +198,23 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
           </div>
         )}
 
+        {data.notes && (
+          <div className="px-5 pt-4">
+            <div className="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950">
+              <span className="font-bold block text-[10px] uppercase text-blue-700 mb-0.5">
+                Invoice Notes
+              </span>
+              {data.notes}
+            </div>
+          </div>
+        )}
+
         {/* Bill Amount Breakdown */}
         <div className="p-5 space-y-2.5 bg-white">
           <div className="flex justify-between text-xs text-slate-600">
             <span className="font-semibold">Subtotal</span>
             <span className="font-mono font-bold text-slate-900">
-              {data.currency} {data.subtotal.toFixed(3)}
+              {data.currency} {data.subtotal.toFixed(decimals)}
             </span>
           </div>
 
@@ -195,33 +222,33 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
             <div className="flex justify-between text-xs text-amber-700">
               <span className="font-semibold">Discount</span>
               <span className="font-mono font-bold">
-                -{data.currency} {data.discount.toFixed(3)}
+                -{data.currency} {data.discount.toFixed(decimals)}
               </span>
             </div>
           )}
 
-          <div className="flex justify-between text-xs text-emerald-700">
-            <span className="font-semibold">VAT ({data.vatRate}%)</span>
-            <span className="font-mono font-bold">
-              {data.tax > 0
-                ? `${data.currency} ${data.tax.toFixed(3)}`
-                : data.isVatEnabled
-                  ? 'Included'
-                  : `${data.currency} 0.000`}
-            </span>
-          </div>
+          {(data.isVatEnabled || data.tax > 0) && (
+            <div className="flex justify-between text-xs text-emerald-700">
+              <span className="font-semibold">VAT ({data.vatRate}%)</span>
+              <span className="font-mono font-bold">
+                {data.tax > 0
+                  ? `${data.currency} ${data.tax.toFixed(decimals)}`
+                  : 'Included'}
+              </span>
+            </div>
+          )}
 
           <div className="pt-2.5 border-t-2 border-slate-200 flex justify-between items-center">
             <span className="text-sm font-black text-slate-900">Total Bill Amount</span>
-            <span className="text-lg font-black font-mono text-blue-900">
-              {data.currency} {data.total.toFixed(3)}
+            <span className="text-lg font-black font-mono text-emerald-800">
+              {data.currency} {data.total.toFixed(decimals)}
             </span>
           </div>
 
           <div className="flex justify-between text-xs pt-1 text-emerald-800">
             <span className="font-bold">Paid Amount</span>
             <span className="font-mono font-black">
-              {data.currency} {data.paidAmount.toFixed(3)}
+              {data.currency} {data.paidAmount.toFixed(decimals)}
             </span>
           </div>
 
@@ -234,7 +261,7 @@ export const PublicVatInvoiceVerifyView: React.FC<PublicVatInvoiceVerifyViewProp
           >
             <span>{isPaidFull ? 'Balance Status' : 'Due Remaining'}</span>
             <span className="font-mono">
-              {isPaidFull ? 'SETTLED IN FULL' : `${data.currency} ${dueAmount.toFixed(3)}`}
+              {isPaidFull ? 'SETTLED IN FULL' : `${data.currency} ${dueAmount.toFixed(decimals)}`}
             </span>
           </div>
         </div>

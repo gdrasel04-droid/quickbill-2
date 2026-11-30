@@ -56,6 +56,7 @@ import {
   saveStoredInvoices,
   getStoredSettings,
   saveStoredSettings,
+  hasStoredSettingsForShop,
   getStoredExpenses,
   saveStoredExpenses,
   getStoredBalanceTransfers,
@@ -228,6 +229,10 @@ import {
   syncSaveExpense,
   syncDeleteExpense,
   syncSaveBalanceTransfer,
+  subscribeToGlobalVerifyConfig,
+  syncSaveGlobalVerifyUrl,
+  syncPublicShopBranding,
+  fetchPublicShopBranding,
   syncDeleteBalanceTransfer,
   syncSaveBalancePools,
   syncSaveRepair,
@@ -375,6 +380,8 @@ import { PublicVatInvoiceVerifyView } from './components/PublicVatInvoiceVerifyV
 import { DesktopContextMenu } from './components/DesktopContextMenu';
 import {
   DecodedVatVerifyPayload,
+  getGlobalPublicVerifyBaseUrl,
+  parseVatShopIdFromLocation,
   parseVatVerifyFromLocation,
 } from './utils/vatQrGenerator';
 import {
@@ -389,6 +396,14 @@ export type DeviceViewMode = 'auto' | 'mobile' | 'pc';
 export default function App() {
   const [publicVerifyData, setPublicVerifyData] = useState<DecodedVatVerifyPayload | null>(() =>
     parseVatVerifyFromLocation()
+  );
+  const [publicVerifyShopId] = useState<string | null>(() => parseVatShopIdFromLocation());
+  const [publicVerifyBranding, setPublicVerifyBranding] = useState<{
+    shopName: string;
+    logoUrl: string;
+  } | null>(null);
+  const [globalPublicVerifyUrl, setGlobalPublicVerifyUrl] = useState<string>(() =>
+    getGlobalPublicVerifyBaseUrl()
   );
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
     try {
@@ -420,7 +435,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID);
+    setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID, false);
     setActiveFirebaseShopId(DEFAULT_MAIN_SHOP_ID);
     return null;
   });
@@ -507,6 +522,8 @@ export default function App() {
   const completingRepairsRef = useRef<Set<string>>(new Set());
   const lastLocalSettingsSaveRef = useRef<{ shopId: string; ts: number }>({ shopId: '', ts: 0 });
   const settingsRef = useRef<ShopSettings>(settings);
+  const settingsLoadedShopIdRef = useRef<string>(activeShopId);
+  const lastSyncedPublicBrandingSigRef = useRef<string>('');
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
@@ -963,7 +980,8 @@ export default function App() {
 
     setInventory(dedupeById(getStoredInventory()));
     setInvoices(dedupeById(getStoredInvoices()));
-    setSettings(getStoredSettings());
+    settingsLoadedShopIdRef.current = targetShopId;
+    setSettings(getStoredSettings(targetShopId));
     setExpenses(dedupeById(getStoredExpenses()));
     setBalanceTransfers(dedupeById(getStoredBalanceTransfers()));
     setBalancePools(getStoredBalancePools());
@@ -1023,6 +1041,8 @@ export default function App() {
 
     setInventory([]);
     setInvoices([]);
+    settingsLoadedShopIdRef.current = '';
+    lastSyncedPublicBrandingSigRef.current = '';
     setSettings({ ...DEFAULT_SHOP_SETTINGS });
     setExpenses([]);
     setBalanceTransfers([]);
@@ -1714,6 +1734,56 @@ export default function App() {
     };
   }, [authSession?.roleType, syncMode, isOnline]);
 
+  // Global Super Admin VAT Verification URL Listener (1 lightweight doc across all shops)
+  useEffect(() => {
+    if (!isOnline) return;
+    const unsubVerifyConfig = subscribeToGlobalVerifyConfig(
+      (url) => {
+        setGlobalPublicVerifyUrl(url);
+      },
+      (err) => {
+        console.warn('[Firestore Global Verify Config Warning]', err);
+      }
+    );
+    return () => {
+      unsubVerifyConfig();
+    };
+  }, [isOnline]);
+
+  // Fetch the issuing shop's public name & logo when a customer scans a VAT QR link (?v=...&s=<shopId>)
+  useEffect(() => {
+    if (!publicVerifyData || !publicVerifyShopId || !isOnline) return;
+    let cancelled = false;
+    fetchPublicShopBranding(publicVerifyShopId)
+      .then((branding) => {
+        if (!cancelled && branding) {
+          setPublicVerifyBranding(branding);
+        }
+      })
+      .catch(() => {
+        // fallback gracefully to decoded token shopName
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicVerifyData, publicVerifyShopId, isOnline]);
+
+  // Keep current shop's public branding (name + logo only) synced silently for VAT QR links
+  // Strictly gated so default/unhydrated settings from another shop can NEVER overwrite another shop's branding
+  useEffect(() => {
+    if (!isOnline || !authSession || !activeShopId || !settings.shopName) return;
+    if (settingsLoadedShopIdRef.current !== activeShopId) return;
+    const isSettingsConfirmedForShop =
+      remoteSyncedCollectionsRef.current.has('settings') || hasStoredSettingsForShop(activeShopId);
+    if (!isSettingsConfirmedForShop) return;
+    if (activeShopId !== DEFAULT_MAIN_SHOP_ID && (settings.logoUrl || '').trim() === '/logo.jpg') return;
+
+    const sig = `${activeShopId}|${settings.shopName.trim()}|${settings.logoUrl || ''}`;
+    if (lastSyncedPublicBrandingSigRef.current === sig) return;
+    lastSyncedPublicBrandingSigRef.current = sig;
+    void syncPublicShopBranding(activeShopId, settings.shopName, settings.logoUrl);
+  }, [isOnline, authSession, activeShopId, settings.shopName, settings.logoUrl]);
+
   // Migrate any legacy gdrasel04@gmail.com reference on Shop 1 (bulbul_main) -> bulbulphones@gmail.com
   const shop1EmailMigratedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -1955,11 +2025,22 @@ export default function App() {
             return;
           }
 
+          settingsLoadedShopIdRef.current = subShopId;
           setSettings(savedSettings);
-          saveStoredSettings(savedSettings);
+          saveStoredSettings(savedSettings, subShopId);
           if (savedSettings.language && (savedSettings.language === 'en' || savedSettings.language === 'bn')) {
             setLanguage(savedSettings.language);
             saveStoredLanguage(savedSettings.language);
+          }
+          if (
+            savedSettings.shopName &&
+            (subShopId === DEFAULT_MAIN_SHOP_ID || (savedSettings.logoUrl || '').trim() !== '/logo.jpg')
+          ) {
+            const sig = `${subShopId}|${savedSettings.shopName.trim()}|${savedSettings.logoUrl || ''}`;
+            if (lastSyncedPublicBrandingSigRef.current !== sig) {
+              lastSyncedPublicBrandingSigRef.current = sig;
+              void syncPublicShopBranding(subShopId, savedSettings.shopName, savedSettings.logoUrl);
+            }
           }
         }
         setIsCloudSynced(true);
@@ -3925,6 +4006,7 @@ export default function App() {
 
     try {
       await syncSaveSettings(finalSettings);
+      await syncPublicShopBranding(activeShopId, finalSettings.shopName, finalSettings.logoUrl);
       if (updatedTenantForSync) {
         await syncSaveShopTenant(updatedTenantForSync);
       }
@@ -3933,6 +4015,20 @@ export default function App() {
     } catch (err) {
       console.error('[Firebase Settings Sync Error]', err);
     }
+  };
+
+  const handleSaveGlobalPublicVerifyUrl = async (url: string) => {
+    if (!authSession || authSession.roleType !== 'super_admin') {
+      await rsAlert(
+        language === 'bn'
+          ? 'শুধুমাত্র সুপার অ্যাডমিন গ্লোবাল নেটলিফাই ভেরিফিকেশন লিংক পরিবর্তন করতে পারবেন।'
+          : 'Permission denied: Only Super Admin can update the global verification link.',
+        'Permission Denied'
+      );
+      return;
+    }
+    const savedUrl = await syncSaveGlobalVerifyUrl(url);
+    setGlobalPublicVerifyUrl(savedUrl);
   };
 
   // Save new stock purchase and update inventory
@@ -7292,11 +7388,24 @@ export default function App() {
 
   // Public customer-facing VAT Tax Invoice verification route (?v=...) — zero login required
   if (publicVerifyData) {
+    const canUseLocalShopLogoFallback =
+      Boolean(authSession) &&
+      settingsLoadedShopIdRef.current === activeShopId &&
+      (!publicVerifyShopId || publicVerifyShopId === activeShopId) &&
+      (activeShopId === DEFAULT_MAIN_SHOP_ID || (settings.logoUrl || '').trim() !== '/logo.jpg');
+    const verifiedLogoUrl =
+      publicVerifyBranding !== null
+        ? publicVerifyBranding.logoUrl || ''
+        : canUseLocalShopLogoFallback
+        ? settings.logoUrl || ''
+        : '';
+
     return (
       <>
         <PublicVatInvoiceVerifyView
           data={publicVerifyData}
-          logoUrl={settings.logoUrl}
+          logoUrl={verifiedLogoUrl}
+          shopNameOverride={publicVerifyBranding?.shopName}
           onExitToApp={() => {
             try {
               window.history.replaceState({}, '', window.location.pathname);
@@ -7650,6 +7759,8 @@ export default function App() {
               onDeleteShop={handleDeleteShopTenant}
               onSaveUser={handleSaveAppUser}
               onSwitchShop={handleSwitchShop}
+              globalPublicVerifyUrl={globalPublicVerifyUrl}
+              onSaveGlobalPublicVerifyUrl={handleSaveGlobalPublicVerifyUrl}
             />
           )}
 
@@ -8221,6 +8332,8 @@ export default function App() {
               onSetLanguage={handleSetLanguage}
               canManageSettings={actionPermissions.canManageSettings}
               activeShopId={activeShopId}
+              globalPublicVerifyUrl={globalPublicVerifyUrl}
+              isSuperAdmin={authSession.roleType === 'super_admin'}
             />
           )}
         </main>

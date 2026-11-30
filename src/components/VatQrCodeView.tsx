@@ -1,9 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ShopSettings } from '../types';
 import {
   buildVatInvoiceQrPayload,
   createQrVectorData,
   generateVatQrPngDataUrl,
+  getGlobalPublicVerifyBaseUrl,
+  subscribeGlobalPublicVerifyBaseUrl,
   VatQrInvoiceInput,
 } from '../utils/vatQrGenerator';
 
@@ -12,6 +14,7 @@ interface VatQrCodeViewProps {
   settings: ShopSettings;
   size?: number;
   className?: string;
+  shopId?: string;
 }
 
 export const VatQrCodeView: React.FC<VatQrCodeViewProps> = ({
@@ -19,10 +22,22 @@ export const VatQrCodeView: React.FC<VatQrCodeViewProps> = ({
   settings,
   size = 112,
   className = '',
+  shopId,
 }) => {
+  const [globalVerifyUrl, setGlobalVerifyUrl] = useState<string>(() =>
+    getGlobalPublicVerifyBaseUrl()
+  );
+
+  useEffect(() => {
+    setGlobalVerifyUrl(getGlobalPublicVerifyBaseUrl());
+    return subscribeGlobalPublicVerifyBaseUrl((nextUrl) => {
+      setGlobalVerifyUrl(nextUrl);
+    });
+  }, []);
+
   const { payload, pngDataUrl, viewBoxSize, pathD } = useMemo(() => {
-    const text = buildVatInvoiceQrPayload(invoice, settings);
-    const png = generateVatQrPngDataUrl(invoice, settings, 6);
+    const text = buildVatInvoiceQrPayload(invoice, settings, shopId, globalVerifyUrl);
+    const png = generateVatQrPngDataUrl(invoice, settings, 6, shopId, globalVerifyUrl);
     const svgData = png ? { viewBoxSize: 0, pathD: '' } : createQrVectorData(text);
     return {
       payload: text,
@@ -30,7 +45,7 @@ export const VatQrCodeView: React.FC<VatQrCodeViewProps> = ({
       viewBoxSize: svgData.viewBoxSize,
       pathD: svgData.pathD,
     };
-  }, [invoice, settings]);
+  }, [invoice, settings, shopId, globalVerifyUrl]);
 
   if (pngDataUrl) {
     return (

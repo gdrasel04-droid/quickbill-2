@@ -21,7 +21,7 @@ const LEGACY_MASTER_PASSWORD = 'RRL987654...';
 // Precomputed salted SHA-256 verification parameters for Super Admin
 // Password itself is verified via synchronous SHA-256 without storing it in Firestore user table
 const SUPER_ADMIN_SALT = 'rsa_sa_v1_2026';
-const SUPER_ADMIN_EXPECTED_DIGEST = 'R@98765r';
+const SUPER_ADMIN_EXPECTED_DIGEST = 'R34586629l';
 
 export const FULL_ACTION_PERMISSIONS: StaffActionPermissions = {
   canViewProfitCost: true,
