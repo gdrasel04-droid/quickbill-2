@@ -96,11 +96,115 @@ const getSplitDateTime = (dateStr: string): { date: string; time: string } => {
   return { date: dateStr || '', time: '' };
 };
 
+export interface ThermalDarknessStyles {
+  textDarkness: number;
+  logoDarkness: number;
+  logoMonochrome: boolean;
+  logoInvert: boolean;
+  qrDarkness: number;
+  textColorHex: string;
+  textWeight: number;
+  subTextWeight: number;
+  textStrokeCss: string;
+  borderPx: number;
+  dashedBorderPx: number;
+  logoFilterCss: string;
+  qrFilterCss: string;
+}
+
+const clampNum = (val: unknown, min: number, max: number, fallback: number): number => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+};
+
+export const computeThermalDarknessStyles = (
+  settings?: Partial<ShopSettings>
+): ThermalDarknessStyles => {
+  const textDarkness = clampNum(settings?.thermalTextDarkness, 70, 220, 120);
+  const logoDarkness = clampNum(settings?.thermalLogoDarkness, 50, 250, 125);
+  const logoMonochrome = settings?.thermalLogoMonochrome !== false;
+  const logoInvert = settings?.thermalLogoInvert === true;
+  const qrDarkness = clampNum(settings?.thermalQrDarkness, 70, 250, 145);
+
+  const textWeight =
+    textDarkness < 90
+      ? 500
+      : textDarkness < 110
+      ? 600
+      : textDarkness < 140
+      ? 700
+      : textDarkness < 175
+      ? 800
+      : 900;
+  const subTextWeight = Math.min(900, textWeight + 100);
+
+  let textColorHex = '#000000';
+  if (textDarkness < 100) {
+    const grayLevel = Math.round(((100 - textDarkness) / 30) * 72);
+    const hex = grayLevel.toString(16).padStart(2, '0');
+    textColorHex = `#${hex}${hex}${hex}`;
+  }
+
+  const strokePx =
+    textDarkness <= 105
+      ? 0
+      : +(((textDarkness - 105) / 115) * 0.44).toFixed(2);
+  const textStrokeCss = strokePx > 0 ? `${strokePx}px ${textColorHex}` : '0px transparent';
+
+  const borderPx = +(Math.max(0.8, 1 + (textDarkness - 100) / 110)).toFixed(2);
+  const dashedBorderPx = +(Math.max(0.7, 0.9 + (textDarkness - 100) / 130)).toFixed(2);
+
+  // Logo filter: supports lighten (<100%) and crisp darken (>100%) + optional B&W & Invert
+  const logoContrast =
+    logoDarkness <= 100
+      ? Math.round(92 + (logoDarkness - 50) * 0.56)
+      : Math.round(120 + (logoDarkness - 100) * 1.45);
+  const logoBrightness =
+    logoDarkness <= 100
+      ? Math.round(100 + (100 - logoDarkness) * 1.05)
+      : Math.max(52, Math.round(100 - (logoDarkness - 100) * 0.28));
+
+  const logoFilterParts: string[] = [];
+  if (logoInvert) logoFilterParts.push('invert(100%)');
+  if (logoMonochrome) logoFilterParts.push('grayscale(100%)');
+  logoFilterParts.push(`contrast(${logoContrast}%)`);
+  logoFilterParts.push(`brightness(${logoBrightness}%)`);
+  const logoFilterCss = logoFilterParts.join(' ');
+
+  // QR & Barcode filter: high-contrast pure black & white modules
+  const qrContrast =
+    qrDarkness <= 100
+      ? Math.round(105 + (qrDarkness - 70) * 0.65)
+      : Math.round(125 + (qrDarkness - 100) * 1.5);
+  const qrBrightness =
+    qrDarkness <= 100
+      ? Math.round(100 + (100 - qrDarkness) * 0.85)
+      : Math.max(54, Math.round(100 - (qrDarkness - 100) * 0.25));
+  const qrFilterCss = `grayscale(100%) contrast(${qrContrast}%) brightness(${qrBrightness}%)`;
+
+  return {
+    textDarkness,
+    logoDarkness,
+    logoMonochrome,
+    logoInvert,
+    qrDarkness,
+    textColorHex,
+    textWeight,
+    subTextWeight,
+    textStrokeCss,
+    borderPx,
+    dashedBorderPx,
+    logoFilterCss,
+    qrFilterCss,
+  };
+};
+
 /**
  * Builds the centered Thermal Header Brand Block:
  * - If custom Payment QR is configured: renders [QR + "Scan To Pay"] side-by-side with [Shop Logo]
  * - If no Payment QR is configured: renders [Shop Logo] centered alone
- * Respects custom logoSizePx and paymentQrSizePx settings while safely fitting 80mm / 58mm roll paper.
+ * Respects custom logoSizePx, paymentQrSizePx, and thermal darkness settings while safely fitting 80mm / 58mm roll paper.
  */
 const buildThermalBrandHeaderHtml = (settings: ShopSettings, is58: boolean): string => {
   const scaleFactor = is58 ? 0.78 : 1;
@@ -110,7 +214,7 @@ const buildThermalBrandHeaderHtml = (settings: ShopSettings, is58: boolean): str
   let qrPx = Math.round(Math.max(36, Math.min(140, Number(settings.paymentQrSizePx) || 64)) * scaleFactor);
 
   const hasPaymentQr = Boolean(settings.paymentQrUrl && settings.paymentQrUrl.trim());
-  const logoSrc = escapeHtml(settings.logoUrl || '/logo.jpg');
+  const logoSrc = escapeHtml(settings.logoUrl || '/quick-bill-logo.png');
 
   if (hasPaymentQr) {
     if (logoPx + qrPx > maxTotalWidth) {
@@ -179,13 +283,15 @@ const executeThermalPrintDocument = (
   is58: boolean,
   frameId: string,
   docTitle: string,
-  immediate: boolean = false
+  immediate: boolean = false,
+  darkness?: ThermalDarknessStyles
 ): void => {
   cleanupThermalPrintPortal();
   const oldFrame = document.getElementById(frameId);
   if (oldFrame) oldFrame.remove();
 
   const bodyFontSize = is58 ? '10.5px' : '11.8px';
+  const activeDarkness = darkness || computeThermalDarknessStyles();
 
   // Desktop / Nativefier (Electron) Path: direct top-level print portal
   if (isDesktopApp()) {
@@ -210,7 +316,7 @@ const executeThermalPrintDocument = (
           margin: 0 !important;
           padding: 0 !important;
           background: #ffffff !important;
-          color: #000000 !important;
+          color: ${activeDarkness.textColorHex} !important;
           overflow: visible !important;
           display: block !important;
         }
@@ -226,11 +332,12 @@ const executeThermalPrintDocument = (
           margin: 0 !important;
           padding: 0 !important;
           background: #ffffff !important;
-          color: #000000 !important;
+          color: ${activeDarkness.textColorHex} !important;
           font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
           font-size: ${bodyFontSize} !important;
           line-height: 1.28 !important;
-          font-weight: 700 !important;
+          font-weight: ${activeDarkness.textWeight} !important;
+          -webkit-text-stroke: ${activeDarkness.textStrokeCss} !important;
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
         }
@@ -354,11 +461,12 @@ const executeThermalPrintDocument = (
       margin: 0 !important;
       padding: 0 !important;
       background: #ffffff !important;
-      color: #000000 !important;
+      color: ${activeDarkness.textColorHex} !important;
       font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
       font-size: ${bodyFontSize};
       line-height: 1.28;
-      font-weight: 700;
+      font-weight: ${activeDarkness.textWeight};
+      -webkit-text-stroke: ${activeDarkness.textStrokeCss};
       -webkit-font-smoothing: antialiased;
     }
     .thermal-wrap {
@@ -382,7 +490,7 @@ const executeThermalPrintDocument = (
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
-        color: #000000 !important;
+        color: ${activeDarkness.textColorHex} !important;
         overflow: visible !important;
       }
       .thermal-wrap {
@@ -486,6 +594,7 @@ export const buildThermalReceiptDocument = (
   // 72mm matches the active POS-80 / Gainscha GA-E200i printhead width (72.00mm in driver)
   const printWidth = is58 ? '48mm' : '72mm';
   const wrapPadding = getThermalWrapPadding(settings, is58);
+  const darkness = computeThermalDarknessStyles(settings);
 
   const countryLabels = getShopCountryLabels(settings);
   const isBD = countryLabels.isBD;
@@ -625,14 +734,14 @@ export const buildThermalReceiptDocument = (
 
         .divider-solid {
           width: 100%;
-          border-bottom: 1.5px solid #000;
+          border-bottom: ${darkness.borderPx}px solid ${darkness.textColorHex};
           margin: 3px 0;
           clear: both;
         }
 
         .divider-dashed {
           width: 100%;
-          border-bottom: 1.2px dashed #000;
+          border-bottom: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           margin: 3px 0;
           clear: both;
         }
@@ -651,6 +760,7 @@ export const buildThermalReceiptDocument = (
           border-radius: 6px;
           margin: 0 auto !important;
           display: block !important;
+          filter: ${darkness.logoFilterCss};
         }
 
         .header-brand-row {
@@ -676,12 +786,13 @@ export const buildThermalReceiptDocument = (
           image-rendering: pixelated;
           image-rendering: crisp-edges;
           background: #ffffff;
+          filter: ${darkness.qrFilterCss};
         }
 
         .header-qr-caption {
           font-size: ${is58 ? '8.5px' : '10px'};
-          font-weight: 900;
-          color: #000000;
+          font-weight: ${darkness.subTextWeight};
+          color: ${darkness.textColorHex};
           text-align: center;
           line-height: 1.15;
           margin-top: 2px;
@@ -699,15 +810,16 @@ export const buildThermalReceiptDocument = (
           border-radius: 6px;
           display: block;
           background: #ffffff;
+          filter: ${darkness.logoFilterCss};
         }
 
         .shop-title {
           font-size: ${is58 ? '13px' : '15.5px'};
-          font-weight: 900;
+          font-weight: ${darkness.subTextWeight};
           text-transform: uppercase;
           line-height: 1.2;
           letter-spacing: 0.15px;
-          color: #000;
+          color: ${darkness.textColorHex};
           text-align: center;
           margin-bottom: 1px;
           word-break: break-word;
@@ -715,8 +827,8 @@ export const buildThermalReceiptDocument = (
 
         .shop-subtitle {
           font-size: ${is58 ? '9.5px' : '10.5px'};
-          font-weight: 700;
-          color: #000;
+          font-weight: ${darkness.textWeight};
+          color: ${darkness.textColorHex};
           text-align: center;
           margin-bottom: 1px;
           line-height: 1.2;
@@ -724,8 +836,8 @@ export const buildThermalReceiptDocument = (
 
         .shop-meta-line {
           font-size: ${is58 ? '9.5px' : '10.8px'};
-          font-weight: 800;
-          color: #000;
+          font-weight: ${darkness.textWeight};
+          color: ${darkness.textColorHex};
           text-align: center;
           margin-bottom: 1px;
           line-height: 1.25;
@@ -734,11 +846,11 @@ export const buildThermalReceiptDocument = (
 
         .invoice-type-box {
           display: inline-block;
-          border: 1.2px solid #000;
+          border: ${darkness.borderPx}px solid ${darkness.textColorHex};
           border-radius: 3px;
           padding: 1.5px 7px;
           font-size: ${is58 ? '9.5px' : '10.5px'};
-          font-weight: 900;
+          font-weight: ${darkness.subTextWeight};
           margin: 2px 0 1px 0;
           text-transform: uppercase;
           letter-spacing: 0.25px;
@@ -794,9 +906,9 @@ export const buildThermalReceiptDocument = (
 
         .items-table th {
           font-size: ${is58 ? '9.5px' : '11px'} !important;
-          font-weight: 900 !important;
+          font-weight: ${darkness.subTextWeight} !important;
           padding: 2.2px 0 !important;
-          border-bottom: 1.5px solid #000 !important;
+          border-bottom: ${darkness.borderPx}px solid ${darkness.textColorHex} !important;
           line-height: 1.25 !important;
         }
 
@@ -869,21 +981,21 @@ export const buildThermalReceiptDocument = (
 
         .item-sub-tr td {
           padding: 0 0 2px 0 !important;
-          border-bottom: 1px dashed #000 !important;
+          border-bottom: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex} !important;
           font-size: ${is58 ? '9px' : '10px'} !important;
           line-height: 1.25 !important;
         }
 
         .sub-imei {
-          font-weight: 800 !important;
+          font-weight: ${darkness.textWeight} !important;
           word-break: break-all !important;
-          color: #000 !important;
+          color: ${darkness.textColorHex} !important;
         }
 
         .sub-warranty {
           font-style: italic !important;
-          font-weight: 700 !important;
-          color: #000 !important;
+          font-weight: ${darkness.textWeight} !important;
+          color: ${darkness.textColorHex} !important;
         }
 
         /* Totals Table */
@@ -920,10 +1032,10 @@ export const buildThermalReceiptDocument = (
 
         .grand-tr td {
           font-size: ${is58 ? '12px' : '14px'} !important;
-          font-weight: 900 !important;
+          font-weight: ${darkness.subTextWeight} !important;
           padding: 3px 0 !important;
-          border-top: 1.5px solid #000 !important;
-          border-bottom: 1.5px solid #000 !important;
+          border-top: ${darkness.borderPx}px solid ${darkness.textColorHex} !important;
+          border-bottom: ${darkness.borderPx}px solid ${darkness.textColorHex} !important;
         }
 
         .paid-tr td {
@@ -931,25 +1043,25 @@ export const buildThermalReceiptDocument = (
         }
 
         .due-tr td {
-          font-weight: 900 !important;
+          font-weight: ${darkness.subTextWeight} !important;
           padding-top: 1.5px !important;
         }
 
         /* Notes Box */
         .notes-box {
-          border: 1px solid #000;
+          border: ${darkness.borderPx}px solid ${darkness.textColorHex};
           border-radius: 2px;
           padding: 2px 4px;
           margin: 2.5px 0 2px 0;
           font-size: ${is58 ? '9px' : '10.5px'};
-          font-weight: 800;
+          font-weight: ${darkness.textWeight};
           line-height: 1.25;
           word-break: break-word;
         }
 
         /* Warranty Change / Replacement Log Box */
         .warranty-log-box {
-          border: 1.2px solid #000;
+          border: ${darkness.borderPx}px solid ${darkness.textColorHex};
           border-radius: 3px;
           padding: 3px 4px;
           margin: 3px 0;
@@ -966,12 +1078,12 @@ export const buildThermalReceiptDocument = (
           text-align: center;
           font-weight: 800;
           margin-bottom: 2px;
-          border-bottom: 1px dashed #000;
+          border-bottom: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           padding-bottom: 2px;
         }
         .warranty-log-entry {
           padding: 2px 0;
-          border-bottom: 1px dashed #000;
+          border-bottom: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
         }
         .warranty-log-entry:last-child {
           border-bottom: none;
@@ -996,6 +1108,7 @@ export const buildThermalReceiptDocument = (
           height: ${is58 ? '22px' : '26px'} !important;
           display: block;
           margin: 0 auto;
+          filter: ${darkness.qrFilterCss};
         }
 
         .barcode-code {
@@ -1051,7 +1164,7 @@ export const buildThermalReceiptDocument = (
         .vat-qr-box {
           margin-top: 5px;
           padding-top: 5px;
-          border-top: 1px dashed #000;
+          border-top: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           text-align: center;
           width: 100%;
           background: #ffffff;
@@ -1059,7 +1172,7 @@ export const buildThermalReceiptDocument = (
 
         .vat-qr-title {
           font-size: ${is58 ? '8.5px' : '9.5px'};
-          font-weight: 900;
+          font-weight: ${darkness.subTextWeight};
           text-transform: uppercase;
           letter-spacing: 0.3px;
           margin-bottom: 3px;
@@ -1076,6 +1189,7 @@ export const buildThermalReceiptDocument = (
           padding: 0 !important;
           image-rendering: pixelated;
           image-rendering: crisp-edges;
+          filter: ${darkness.qrFilterCss};
         }
 
         .vat-qr-sub {
@@ -1295,11 +1409,12 @@ export const buildThermalReceiptDocument = (
       margin: 0 !important;
       padding: 0 !important;
       background: #ffffff !important;
-      color: #000000 !important;
+      color: ${darkness.textColorHex} !important;
       font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
       font-size: ${bodyFontSize};
       line-height: 1.28;
-      font-weight: 700;
+      font-weight: ${darkness.textWeight};
+      -webkit-text-stroke: ${darkness.textStrokeCss};
       -webkit-font-smoothing: antialiased;
     }
     .thermal-wrap {
@@ -1323,7 +1438,7 @@ export const buildThermalReceiptDocument = (
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
-        color: #000000 !important;
+        color: ${darkness.textColorHex} !important;
         overflow: visible !important;
       }
       .thermal-wrap {
@@ -1373,7 +1488,8 @@ export const printThermalReceipt = (
     built.is58,
     'thermal-receipt-print-frame',
     built.docTitle,
-    immediate
+    immediate,
+    computeThermalDarknessStyles(settings)
   );
 };
 
@@ -1398,6 +1514,7 @@ export const buildThermalRepairTicketDocument = (
   const is58 = paperWidth === '58mm';
   const printWidth = is58 ? '48mm' : '72mm';
   const wrapPadding = getThermalWrapPadding(settings, is58);
+  const darkness = computeThermalDarknessStyles(settings);
 
   const countryLabels = getShopCountryLabels(settings);
   const isBD = countryLabels.isBD;
@@ -1437,12 +1554,12 @@ export const buildThermalRepairTicketDocument = (
         .center { text-align: center !important; width: 100% !important; }
         .divider-solid {
           width: 100%;
-          border-bottom: 1.5px solid #000;
+          border-bottom: ${darkness.borderPx}px solid ${darkness.textColorHex};
           margin: 3.5px 0;
         }
         .divider-dashed {
           width: 100%;
-          border-bottom: 1.2px dashed #000;
+          border-bottom: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           margin: 3.5px 0;
         }
         .header-logo-solo-wrap {
@@ -1458,6 +1575,7 @@ export const buildThermalRepairTicketDocument = (
           border-radius: 6px;
           margin: 0 auto !important;
           display: block !important;
+          filter: ${darkness.logoFilterCss};
         }
         .header-brand-row {
           display: flex;
@@ -1480,11 +1598,12 @@ export const buildThermalRepairTicketDocument = (
           image-rendering: pixelated;
           image-rendering: crisp-edges;
           background: #ffffff;
+          filter: ${darkness.qrFilterCss};
         }
         .header-qr-caption {
           font-size: ${is58 ? '8.5px' : '10px'};
-          font-weight: 900;
-          color: #000000;
+          font-weight: ${darkness.subTextWeight};
+          color: ${darkness.textColorHex};
           text-align: center;
           line-height: 1.15;
           margin-top: 2px;
@@ -1500,6 +1619,7 @@ export const buildThermalRepairTicketDocument = (
           border-radius: 6px;
           display: block;
           background: #ffffff;
+          filter: ${darkness.logoFilterCss};
         }
         .shop-title {
           font-size: ${is58 ? '13px' : '15.5px'};
@@ -1526,11 +1646,11 @@ export const buildThermalRepairTicketDocument = (
         }
         .ticket-badge {
           display: inline-block;
-          border: 1.4px solid #000;
+          border: ${darkness.borderPx}px solid ${darkness.textColorHex};
           border-radius: 3px;
           padding: 2px 8px;
           font-size: ${is58 ? '10px' : '11px'};
-          font-weight: 900;
+          font-weight: ${darkness.subTextWeight};
           margin: 3px 0 1px 0;
           text-transform: uppercase;
           letter-spacing: 0.3px;
@@ -1551,7 +1671,7 @@ export const buildThermalRepairTicketDocument = (
         .meta-left { width: 55%; text-align: left; padding-right: 2px; }
         .meta-right { width: 45%; text-align: right; }
         .detail-box {
-          border: 1px solid #000;
+          border: ${darkness.borderPx}px solid ${darkness.textColorHex};
           border-radius: 3px;
           padding: 4px 5px;
           margin: 3px 0;
@@ -1565,7 +1685,7 @@ export const buildThermalRepairTicketDocument = (
         .fault-box {
           margin-top: 3px;
           padding-top: 3px;
-          border-top: 1px dashed #000;
+          border-top: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           font-size: ${is58 ? '9.5px' : '10.8px'};
           line-height: 1.3;
           word-break: break-word;
@@ -1585,16 +1705,16 @@ export const buildThermalRepairTicketDocument = (
         .tot-val { width: 48%; text-align: right; font-weight: 900; white-space: nowrap; }
         .grand-tr td {
           font-size: ${is58 ? '12px' : '14px'} !important;
-          font-weight: 900 !important;
+          font-weight: ${darkness.subTextWeight} !important;
           padding: 3px 0 !important;
-          border-top: 1.5px solid #000 !important;
-          border-bottom: 1.5px solid #000 !important;
+          border-top: ${darkness.borderPx}px solid ${darkness.textColorHex} !important;
+          border-bottom: ${darkness.borderPx}px solid ${darkness.textColorHex} !important;
         }
         .due-tr td {
           font-size: ${is58 ? '11px' : '12.5px'} !important;
-          font-weight: 900 !important;
+          font-weight: ${darkness.subTextWeight} !important;
           padding-top: 2px !important;
-          border-top: 1px dashed #000 !important;
+          border-top: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex} !important;
         }
         .barcode-box {
           text-align: center;
@@ -1607,6 +1727,7 @@ export const buildThermalRepairTicketDocument = (
           height: ${is58 ? '22px' : '26px'} !important;
           display: block;
           margin: 0 auto;
+          filter: ${darkness.qrFilterCss};
         }
         .barcode-code {
           font-size: ${is58 ? '9.5px' : '11px'};
@@ -1727,7 +1848,7 @@ export const buildThermalRepairTicketDocument = (
   <style>
     * { box-sizing: border-box !important; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     @page { size: ${printWidth} auto; margin: 0mm; }
-    html, body { width: ${printWidth} !important; max-width: ${printWidth} !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: #000000 !important; font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important; font-size: ${bodyFontSize}; line-height: 1.28; font-weight: 700; }
+    html, body { width: ${printWidth} !important; max-width: ${printWidth} !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; color: ${darkness.textColorHex} !important; font-family: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important; font-size: ${bodyFontSize}; line-height: 1.28; font-weight: ${darkness.textWeight}; -webkit-text-stroke: ${darkness.textStrokeCss}; }
     .thermal-wrap { display: block !important; width: 100% !important; max-width: 100% !important; height: auto !important; margin: 0 !important; padding: ${wrapPadding} !important; box-sizing: border-box !important; text-align: left !important; background: #ffffff; }
     ${ticketCss}
   </style>
@@ -1768,6 +1889,7 @@ export const printThermalRepairTicket = (
     built.is58,
     'thermal-repair-print-frame',
     built.docTitle,
-    immediate
+    immediate,
+    computeThermalDarknessStyles(settings)
   );
 };

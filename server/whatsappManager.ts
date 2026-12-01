@@ -3,8 +3,10 @@ import fsp from 'fs/promises';
 import path from 'path';
 import QRCode from 'qrcode';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   type SocketConfig,
   type WASocket,
@@ -27,6 +29,7 @@ export interface WhatsAppPublicStatus {
   lastError: string | null;
   hasSavedCreds: boolean;
   oneWaySendOnly: boolean;
+  updateRequired?: boolean;
 }
 
 interface InternalWhatsAppSession {
@@ -42,6 +45,8 @@ interface InternalWhatsAppSession {
   manualDisconnect: boolean;
   reconnectTimer: NodeJS.Timeout | null;
   generation: number;
+  failureRetries: number;
+  updateRequired: boolean;
 }
 
 const WA_SESSIONS_ROOT = path.resolve(process.cwd(), '.wa-sessions');
@@ -109,6 +114,8 @@ function getOrCreateSession(safeShopId: string): InternalWhatsAppSession {
       manualDisconnect: false,
       reconnectTimer: null,
       generation: 0,
+      failureRetries: 0,
+      updateRequired: false,
     };
     sessions.set(safeShopId, existing);
   }
@@ -126,6 +133,7 @@ function toPublicStatus(session: InternalWhatsAppSession): WhatsAppPublicStatus 
     lastError: session.lastError,
     hasSavedCreds: hasSavedCredsOnDisk(session.shopId),
     oneWaySendOnly: true,
+    updateRequired: session.updateRequired,
   };
 }
 
@@ -208,6 +216,8 @@ export async function connectWhatsAppSession(
       session.qrUpdatedAt = null;
       session.connectedPhone = null;
       session.connectedName = null;
+      session.failureRetries = 0;
+      session.updateRequired = false;
     }
 
     session.status = 'connecting';
@@ -220,17 +230,25 @@ export async function connectWhatsAppSession(
 
     let version: [number, number, number] | undefined;
     try {
-      const latest = await fetchLatestBaileysVersion();
-      version = latest.version;
+      const waLatest = await fetchLatestWaWebVersion({});
+      if (waLatest?.version) version = waLatest.version;
     } catch {
-      // Fall back to Baileys default bundled version if version lookup is offline/rate-limited
+      // Ignore live WA Web check failure and fall back below
+    }
+    if (!version) {
+      try {
+        const latest = await fetchLatestBaileysVersion();
+        version = latest.version;
+      } catch {
+        // Fall back to Baileys default bundled version if version lookup is offline/rate-limited
+      }
     }
 
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: state,
       logger: silentLogger,
-      browser: ['Quick BILL POS', 'Desktop', '1.0.0'],
+      browser: Browsers.macOS('Chrome'),
       markOnlineOnConnect: false,
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
@@ -280,6 +298,8 @@ export async function connectWhatsAppSession(
         session.qrDataUrl = null;
         session.qrUpdatedAt = null;
         session.lastError = null;
+        session.failureRetries = 0;
+        session.updateRequired = false;
         session.connectedPhone = extractPhoneFromJid(sock.user?.id);
         session.connectedName = sock.user?.name?.trim() || null;
         console.log(
@@ -310,8 +330,55 @@ export async function connectWhatsAppSession(
           session.qrUpdatedAt = null;
           session.connectedPhone = null;
           session.connectedName = null;
+          session.failureRetries = 0;
           session.lastError = 'Device logged out from WhatsApp. Scan QR again to reconnect.';
           return;
+        }
+
+        const isConnectionFailure =
+          statusCode === 405 ||
+          statusCode === DisconnectReason.forbidden ||
+          statusCode === DisconnectReason.badSession ||
+          statusCode === DisconnectReason.multideviceMismatch ||
+          errMessage.toLowerCase().includes('connection failure');
+
+        if (isConnectionFailure) {
+          session.failureRetries += 1;
+
+          if (!state.creds?.registered && session.failureRetries <= 1) {
+            await destroySocket(session);
+            await removeSavedSessionDir(safeShopId);
+            session.status = 'connecting';
+            session.lastError = null;
+            clearReconnectTimer(session);
+            session.reconnectTimer = setTimeout(() => {
+              if (session.generation === myGen && !session.manualDisconnect) {
+                void connectWhatsAppSession(safeShopId, { forceFreshQr: true }).catch((err) => {
+                  session.status = 'error';
+                  session.lastError = err?.message || 'WhatsApp connection failed.';
+                });
+              }
+            }, 800);
+            return;
+          }
+
+          if (session.failureRetries >= 2) {
+            console.warn(
+              `[WhatsApp][${safeShopId}] Repeated connection failure (${statusCode || errMessage}). Clearing broken session.`
+            );
+            await destroySocket(session);
+            await removeSavedSessionDir(safeShopId);
+            session.status = 'disconnected';
+            session.qrDataUrl = null;
+            session.qrUpdatedAt = null;
+            session.connectedPhone = null;
+            session.connectedName = null;
+            session.failureRetries = 0;
+            session.updateRequired = true;
+            session.lastError =
+              'WhatsApp Update Required: New WhatsApp protocol update detected (Connection Failure). Update the WhatsApp library, push to GitHub, and build/download the latest PC release.';
+            return;
+          }
         }
 
         // QR expired before scanning (Baileys 408 QR refs attempts ended)
@@ -325,6 +392,7 @@ export async function connectWhatsAppSession(
           session.status = 'disconnected';
           session.qrDataUrl = null;
           session.qrUpdatedAt = null;
+          session.failureRetries = 0;
           session.lastError = 'QR code expired before scanning. Click Generate QR to try again.';
           return;
         }

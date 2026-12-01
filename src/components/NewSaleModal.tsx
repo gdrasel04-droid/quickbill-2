@@ -1009,8 +1009,8 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
             showNotification(
               'warning',
               isBn
-                ? `সাইলেন্ট প্রিন্ট ২ সেকেন্ডে সাড়া দেয়নি — প্রিন্ট প্রিভিউ / পপআপ খোলা হয়েছে।`
-                : `Silent print didn't respond in 2s — opened Print Preview / dialog.`
+                ? `সাইলেন্ট প্রিন্ট সম্পন্ন হয়নি — প্রিন্ট প্রিভিউ / পপআপ খোলা হয়েছে।`
+                : `Silent print didn't complete — opened Print Preview / dialog.`
             );
           }
         })();

@@ -1,6 +1,6 @@
 {
   "name": "quick-bill-pos-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Quick BILL-2 PC Electron Desktop Shell with Silent Thermal Print & 1-Way WhatsApp Engine",
   "main": "main.cjs",
@@ -26,13 +26,9 @@
       "node_modules/@whiskeysockets/baileys/**/*",
       "node_modules/qrcode/**/*"
     ],
-    "publish": [
-      {
-        "provider": "github",
-        "releaseType": "release"
-      }
-    ],
+    "publish": null,
     "win": {
+      "icon": "icon.ico",
       "target": [
         "nsis",
         "portable"

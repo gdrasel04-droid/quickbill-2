@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -19,6 +20,9 @@ let lastUrlLoadFailed = false;
 let currentTargetOrigin = '';
 let updaterInitialized = false;
 let desktopUpdateTimer = null;
+let cachedGitHubRelease = null;
+let desktopUpdatePromptedVersion = '';
+let isDownloadingDesktopUpdate = false;
 
 function sanitizeShopUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
@@ -250,6 +254,264 @@ function formatReadableReleaseDate(isoText) {
   }
 }
 
+function compareSemverVersions(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+function isTrustedGitHubAssetUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host.endsWith('.github.com') ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchLatestGitHubDesktopRelease() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const fetchFn = typeof net?.fetch === 'function' ? net.fetch.bind(net) : fetch;
+    const res = await fetchFn(
+      'https://api.github.com/repos/gdrasel04-droid/quickbill-2/releases/latest',
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'QuickBILL-POS-Desktop',
+        },
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rawTag = String(data?.tag_name || data?.name || '').trim();
+    const cleanVer = rawTag.replace(/^v/i, '').trim();
+    if (!cleanVer || !/^\d+(\.\d+)+/.test(cleanVer)) return null;
+    const assets = Array.isArray(data?.assets) ? data.assets : [];
+    const setupAsset = assets.find((a) => /setup.*\.exe$/i.test(String(a?.name || '')));
+    const anyExeAsset = assets.find((a) => /\.exe$/i.test(String(a?.name || '')));
+    const chosenAsset = setupAsset || anyExeAsset || null;
+    const rawDownloadUrl = chosenAsset?.browser_download_url || '';
+    const htmlUrl = isTrustedGitHubAssetUrl(data?.html_url)
+      ? String(data.html_url)
+      : 'https://github.com/gdrasel04-droid/quickbill-2/releases/latest';
+    const releaseInfo = {
+      version: cleanVer,
+      assetName: String(chosenAsset?.name || ''),
+      isSetupInstaller: Boolean(setupAsset),
+      downloadUrl: isTrustedGitHubAssetUrl(rawDownloadUrl) ? rawDownloadUrl : htmlUrl,
+      htmlUrl,
+      publishedAt: String(data?.published_at || '').trim(),
+    };
+    cachedGitHubRelease = releaseInfo;
+    return releaseInfo;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function downloadAndSilentInstallUpdate(ghRelease) {
+  if (!ghRelease || isDownloadingDesktopUpdate) return { ok: false, reason: 'busy' };
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+  const canSilentInstall =
+    process.platform === 'win32' &&
+    !isPortable &&
+    ghRelease.isSetupInstaller &&
+    isTrustedGitHubAssetUrl(ghRelease.downloadUrl) &&
+    /\.exe(\?|$)/i.test(ghRelease.downloadUrl);
+
+  if (!canSilentInstall) {
+    const fallbackUrl = ghRelease.downloadUrl || ghRelease.htmlUrl;
+    if (fallbackUrl) {
+      void shell.openExternal(fallbackUrl);
+    }
+    return { ok: true, mode: 'external' };
+  }
+
+  isDownloadingDesktopUpdate = true;
+  const safeVersion = String(ghRelease.version || 'latest').replace(/[^0-9A-Za-z._-]/g, '') || 'latest';
+  const tmpExePath = path.join(os.tmpdir(), `QuickBILLPOS-Setup-${safeVersion}-${Date.now()}.exe`);
+  const tmpCmdPath = path.join(os.tmpdir(), `quickbill-apply-update-${Date.now()}.cmd`);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 180000);
+
+  try {
+    sendDesktopUpdateStatus({
+      status: 'downloading',
+      version: ghRelease.version,
+      percent: 1,
+    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(0.02);
+    }
+
+    const fetchFn = typeof net?.fetch === 'function' ? net.fetch.bind(net) : fetch;
+    const res = await fetchFn(ghRelease.downloadUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'QuickBILL-POS-Desktop',
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status || 'network'} while downloading installer`);
+    }
+
+    const totalBytes = Number(res.headers?.get?.('content-length') || 0);
+    const reader = res.body.getReader();
+    const chunks = [];
+    let receivedBytes = 0;
+    let lastReportedPct = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(Buffer.from(value));
+        receivedBytes += value.byteLength;
+        let pct = 50;
+        if (totalBytes > 0) {
+          pct = Math.max(1, Math.min(99, Math.round((receivedBytes / totalBytes) * 100)));
+        } else {
+          pct = Math.min(95, 10 + Math.floor(receivedBytes / (2 * 1024 * 1024)));
+        }
+        if (pct >= lastReportedPct + 3 || pct === 99) {
+          lastReportedPct = pct;
+          sendDesktopUpdateStatus({
+            status: 'downloading',
+            version: ghRelease.version,
+            percent: pct,
+          });
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setProgressBar(pct / 100);
+          }
+        }
+      }
+    }
+
+    const installerBuffer = Buffer.concat(chunks);
+    if (
+      installerBuffer.length < 1024 * 1024 ||
+      installerBuffer[0] !== 0x4d ||
+      installerBuffer[1] !== 0x5a
+    ) {
+      throw new Error('Downloaded file is incomplete or not a valid Windows installer.');
+    }
+
+    fs.writeFileSync(tmpExePath, installerBuffer);
+    sendDesktopUpdateStatus({
+      status: 'downloaded',
+      version: ghRelease.version,
+    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(-1);
+    }
+
+    const installedExePath = app.getPath('exe');
+    const batchLines = [
+      '@echo off',
+      'setlocal',
+      `set "TARGET_PID=${process.pid}"`,
+      'for /L %%i in (1,1,20) do (',
+      '  tasklist /FI "PID eq %TARGET_PID%" 2>nul | find "%TARGET_PID%" >nul || goto run_installer',
+      '  ping 127.0.0.1 -n 2 >nul',
+      ')',
+      ':run_installer',
+      `start /wait "" "${tmpExePath}" /S`,
+      `if exist "${installedExePath}" (`,
+      `  start "" "${installedExePath}"`,
+      ')',
+      `del /f /q "${tmpExePath}" >nul 2>&1`,
+      '(goto) 2>nul & del "%~f0"',
+      '',
+    ];
+    fs.writeFileSync(tmpCmdPath, batchLines.join('\r\n'), 'utf8');
+
+    if (desktopUpdateTimer) {
+      clearInterval(desktopUpdateTimer);
+      desktopUpdateTimer = null;
+    }
+    if (waService) {
+      await Promise.race([
+        waService.stop().catch(() => {}),
+        new Promise((r) => setTimeout(r, 2000)),
+      ]);
+    }
+
+    const child = spawn('cmd.exe', ['/d', '/c', tmpCmdPath], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+
+    try {
+      app.releaseSingleInstanceLock();
+    } catch {
+      // ignore
+    }
+    app.exit(0);
+    return { ok: true, mode: 'silent-reinstall' };
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpExePath)) fs.unlinkSync(tmpExePath);
+    } catch {
+      // ignore
+    }
+    try {
+      if (fs.existsSync(tmpCmdPath)) fs.unlinkSync(tmpCmdPath);
+    } catch {
+      // ignore
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setProgressBar(-1);
+    }
+    sendDesktopUpdateStatus({
+      status: 'error',
+      message: err?.message || 'Desktop update download failed.',
+    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      const fallback = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Desktop Update Download Failed',
+        message: `Could not auto-install v${ghRelease.version}`,
+        detail: `${err?.message || 'Network interrupted during download.'}\n\nYou can still download the installer in your browser.`,
+        buttons: ['Download in Browser', 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (fallback.response === 0 && (ghRelease.downloadUrl || ghRelease.htmlUrl)) {
+        void shell.openExternal(ghRelease.downloadUrl || ghRelease.htmlUrl);
+      }
+    }
+    return { ok: false, error: err?.message || 'Download failed' };
+  } finally {
+    clearTimeout(timeout);
+    isDownloadingDesktopUpdate = false;
+  }
+}
+
 async function getLoadedAppVersionInfo() {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   try {
@@ -373,7 +635,7 @@ async function checkDesktopUpdates(interactive = false) {
     try {
       const res = await autoUpdater.checkForUpdates();
       const nextDesktopVer = res?.updateInfo?.version ? String(res.updateInfo.version) : '';
-      if (nextDesktopVer && nextDesktopVer !== app.getVersion()) {
+      if (nextDesktopVer && compareSemverVersions(nextDesktopVer, app.getVersion()) > 0) {
         if (interactive && mainWindow && !mainWindow.isDestroyed()) {
           await dialog.showMessageBox(mainWindow, {
             type: 'info',
@@ -386,7 +648,50 @@ async function checkDesktopUpdates(interactive = false) {
         return { ok: true, updateAvailable: true, version: nextDesktopVer };
       }
     } catch {
-      // If web check already verified up-to-date, fall through cleanly below
+      // Fall through cleanly below
+    }
+  } else {
+    // Check GitHub Releases latest version when local publish feed is disabled
+    const ghRelease = await fetchLatestGitHubDesktopRelease();
+    if (ghRelease && compareSemverVersions(ghRelease.version, app.getVersion()) > 0) {
+      const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+      const canSilent = !isPortable && ghRelease.isSetupInstaller && process.platform === 'win32';
+      sendDesktopUpdateStatus({
+        status: 'available',
+        version: ghRelease.version,
+      });
+
+      const shouldPrompt =
+        interactive ||
+        (desktopUpdatePromptedVersion !== ghRelease.version && !isDownloadingDesktopUpdate);
+
+      if (shouldPrompt && mainWindow && !mainWindow.isDestroyed()) {
+        desktopUpdatePromptedVersion = ghRelease.version;
+        const releasedStr = formatReadableReleaseDate(ghRelease.publishedAt);
+        const choice = await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Desktop App Update Available — Quick BILL POS',
+          message: `New PC App Update Available (v${ghRelease.version})`,
+          detail: [
+            `Current Desktop Version: v${app.getVersion()}`,
+            `Latest GitHub Release: v${ghRelease.version}`,
+            releasedStr ? `Released: ${releasedStr}` : '',
+            '',
+            canSilent
+              ? 'Click "Update & Restart Now" to automatically download, install, and reopen Quick BILL POS (no browser or manual setup needed).'
+              : 'Click "Download Update" to download the latest portable PC app.',
+          ]
+            .filter((line) => line !== undefined)
+            .join('\n'),
+          buttons: [canSilent ? 'Update & Restart Now' : 'Download Update', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (choice.response === 0) {
+          void downloadAndSilentInstallUpdate(ghRelease);
+        }
+      }
+      return { ok: true, updateAvailable: true, version: ghRelease.version };
     }
   }
 
@@ -545,6 +850,7 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'Quick BILL POS',
+    icon: path.join(__dirname, 'icon.ico'),
     autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -612,13 +918,13 @@ async function createWindow() {
 
   if (hasPackagedUpdateFeed()) {
     initDesktopAutoUpdater();
-    setTimeout(() => {
-      void checkDesktopUpdates(false);
-    }, 12000);
-    desktopUpdateTimer = setInterval(() => {
-      void checkDesktopUpdates(false);
-    }, 4 * 60 * 60 * 1000);
   }
+  setTimeout(() => {
+    void checkDesktopUpdates(false);
+  }, 12000);
+  desktopUpdateTimer = setInterval(() => {
+    void checkDesktopUpdates(false);
+  }, 4 * 60 * 60 * 1000);
 }
 
 ipcMain.handle('quickbill:set-auth-role', (_event, payload) => {
@@ -647,11 +953,16 @@ ipcMain.handle('quickbill:check-desktop-updates', async () => {
   return checkDesktopUpdates(false);
 });
 
-ipcMain.handle('quickbill:install-desktop-update', () => {
+ipcMain.handle('quickbill:install-desktop-update', async () => {
   if (autoUpdater && hasPackagedUpdateFeed()) {
     setImmediate(() => {
       autoUpdater.quitAndInstall();
     });
+    return { ok: true };
+  }
+  const ghRelease = cachedGitHubRelease || (await fetchLatestGitHubDesktopRelease());
+  if (ghRelease && compareSemverVersions(ghRelease.version, app.getVersion()) > 0) {
+    void downloadAndSilentInstallUpdate(ghRelease);
     return { ok: true };
   }
   return { ok: false };
@@ -691,7 +1002,7 @@ ipcMain.handle('quickbill:get-printers', async () => {
 const BARCODE_PRINTER_RE =
   /(\bzebra\b|zdesigner|\bzd\d*\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|godex|argox|\bsato\b|brother\s*ql|dymo)/i;
 const THERMAL_RECEIPT_RE =
-  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|80mm|58mm|epson\s*tm|\btm-t\d*\b|bixolon|star\s*tsp|sewoo|rp80|gp-)/i;
+  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|sewoo|rongta|\brp\d+\b|hoin|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|citizen\s*ct)/i;
 const VIRTUAL_PDF_RE =
   /(microsoft\s+print\s+to\s+pdf|onenote|fax|xps\s+document\s+writer|adobe\s+pdf|foxit\s+pdf|cutepdf|pdfcreator|send\s+to\s+onenote)/i;
 
@@ -900,12 +1211,12 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
               document.documentElement ? document.documentElement.scrollHeight : 0,
               320
             );
-            setTimeout(() => res({ scrollHeight: h }), 60);
+              setTimeout(() => res({ scrollHeight: h }), 20);
           };
           const imgs = Array.from(document.images || []);
           const pending = imgs.filter((i) => !i.complete);
           if (pending.length === 0) return finish();
-          const t = setTimeout(finish, 900);
+          const t = setTimeout(finish, 450);
           Promise.all(pending.map((i) => new Promise((r) => {
             i.addEventListener('load', r, { once: true });
             i.addEventListener('error', r, { once: true });
@@ -926,7 +1237,7 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
       } catch {
         // ignore if unsupported on OS
       }
-      await new Promise((r) => setTimeout(r, 85));
+      await new Promise((r) => setTimeout(r, 35));
     }
 
     const baseOptions = {

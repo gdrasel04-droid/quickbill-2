@@ -1,6 +1,6 @@
 import { Invoice, RepairJob, ShopSettings } from '../types';
 import { buildA4InvoiceDocument, printA4InvoiceDocument } from './a4InvoicePrinter';
-import { PrinterRole, resolveTargetPrinterForRole } from './printerDetection';
+import { PrinterRole } from './printerDetection';
 import {
   buildThermalReceiptDocument,
   buildThermalRepairTicketDocument,
@@ -178,19 +178,14 @@ async function invokeElectronSilentJob(
 }
 
 /**
- * Resolves the target printer from installed Windows/OS printers when in Electron,
- * ensuring receipts go to POS80/Thermal even if Windows default is Zebra Barcode.
+ * Returns the saved printer name for the requested role (if configured).
+ * Electron main.cjs queries Windows printers once and resolves Auto-Detect/fallback
+ * directly in the main process, eliminating a redundant IPC round-trip per print.
  */
-async function resolvePrinterNameWithElectronList(
+function getConfiguredPrinterNameForRole(
   role: PrinterRole,
   settings: ShopSettings
-): Promise<{ printerName?: string; error?: string }> {
-  const printers = await getAvailableElectronPrinters();
-  if (printers.length > 0) {
-    const resolved = resolveTargetPrinterForRole(printers, role, settings);
-    return { printerName: resolved.printerName, error: resolved.error };
-  }
-  // Fallback to explicitly saved name if printer listing returned empty
+): { printerName?: string; error?: string } {
   if (role === 'receipt') {
     return { printerName: (settings.silentPrinterName || '').trim() || undefined };
   }
@@ -242,7 +237,7 @@ export async function printBillBySettingsSmart(
     let silentRes: SilentPrintResult;
     if (targetFormat === 'a4') {
       const a4Doc = buildA4InvoiceDocument(invoice, settings);
-      const target = await resolvePrinterNameWithElectronList('a4', settings);
+      const target = getConfiguredPrinterNameForRole('a4', settings);
       if (target.error && !target.printerName) {
         silentRes = {
           printed: false,
@@ -266,7 +261,7 @@ export async function printBillBySettingsSmart(
     } else {
       const paperWidth: ThermalPaperWidth = targetFormat === 'thermal-58' ? '58mm' : '80mm';
       const built = buildThermalReceiptDocument(invoice, settings, paperWidth);
-      const target = await resolvePrinterNameWithElectronList('receipt', settings);
+      const target = getConfiguredPrinterNameForRole('receipt', settings);
       if (target.error && !target.printerName) {
         silentRes = {
           printed: false,
@@ -360,7 +355,7 @@ export async function printThermalRepairTicketSmart(
       : undefined;
 
   if (bridge) {
-    const target = await resolvePrinterNameWithElectronList('receipt', settings);
+    const target = getConfiguredPrinterNameForRole('receipt', settings);
     const silentRes =
       target.error && !target.printerName
         ? ({
@@ -437,7 +432,7 @@ export async function printBarcodeHtmlSmart(
 
   if (bridge) {
     const role: PrinterRole = isThermal ? 'barcode' : 'a4';
-    const target = await resolvePrinterNameWithElectronList(role, settings);
+    const target = getConfiguredPrinterNameForRole(role, settings);
     if (target.error && !target.printerName) {
       return {
         printed: false,

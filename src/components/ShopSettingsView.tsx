@@ -68,6 +68,7 @@ import {
   autoDetectReceiptPrinter,
   classifyPrinterRole,
 } from '../utils/printerDetection';
+import { computeThermalDarknessStyles } from '../utils/thermalReceiptPrinter';
 
 interface ShopSettingsViewProps {
   settings: ShopSettings;
@@ -128,6 +129,11 @@ function buildSettingsFormState(settings: ShopSettings, language: Language): Sho
     whatsappBackendUrl: settings.whatsappBackendUrl ?? '',
     enableCardFee: settings.enableCardFee ?? false,
     cardFeePercent: typeof settings.cardFeePercent === 'number' && !isNaN(settings.cardFeePercent) ? settings.cardFeePercent : 0,
+    thermalTextDarkness: typeof settings.thermalTextDarkness === 'number' ? settings.thermalTextDarkness : 120,
+    thermalLogoDarkness: typeof settings.thermalLogoDarkness === 'number' ? settings.thermalLogoDarkness : 125,
+    thermalLogoMonochrome: settings.thermalLogoMonochrome !== false,
+    thermalLogoInvert: settings.thermalLogoInvert === true,
+    thermalQrDarkness: typeof settings.thermalQrDarkness === 'number' ? settings.thermalQrDarkness : 145,
   };
 }
 
@@ -140,6 +146,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
   canManageSettings = true,
   activeShopId,
   globalPublicVerifyUrl = '',
+  isSuperAdmin = false,
 }) => {
   const effectiveShopId = (activeShopId || getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
   const activeLang: Language = language === 'bn' ? 'bn' : 'en';
@@ -439,6 +446,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
       cardFeePercent: formData.enableCardFee
         ? Math.max(0, Math.min(50, +(Number(formData.cardFeePercent) || 0).toFixed(4)))
         : Math.max(0, Math.min(50, +(Number(formData.cardFeePercent) || 0).toFixed(4))),
+      thermalTextDarkness: Math.max(70, Math.min(220, Math.round(Number(formData.thermalTextDarkness) || 120))),
+      thermalLogoDarkness: Math.max(50, Math.min(250, Math.round(Number(formData.thermalLogoDarkness) || 125))),
+      thermalLogoMonochrome: formData.thermalLogoMonochrome !== false,
+      thermalLogoInvert: formData.thermalLogoInvert === true,
+      thermalQrDarkness: Math.max(70, Math.min(250, Math.round(Number(formData.thermalQrDarkness) || 145))),
       updatedAt: new Date().toISOString(),
     };
 
@@ -465,6 +477,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
   const currencyDecimals = getCurrencyDecimals(activeCurrency);
   const vatRate = typeof formData.defaultVatRate === 'number' ? formData.defaultVatRate : countryLabels.defaultVatRate;
   const isVatInclusive = formData.vatPricingMode !== 'exclusive';
+  const previewDarkness = computeThermalDarknessStyles(formData);
 
   const handleCountrySwitch = (nextCountry: ShopCountry) => {
     const nextIsBD = nextCountry === 'BD';
@@ -1892,12 +1905,40 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     </div>
                   </div>
 
+                  <div className="p-3.5 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-bold flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>
+                          {isBn
+                            ? 'থার্মাল প্রিন্টে লোগো, QR ও লেখা খুব কালো বা আবছা আসে?'
+                            : 'Logo, QR or text printing too light or muddy on thermal paper?'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        {isBn
+                          ? 'প্রিন্ট সেটিংস থেকে আলাদা ডার্কনেস (%), Crisp B&W ও ডার্ক-লোগো ইনভার্ট ঠিক করুন।'
+                          : 'Adjust separate Thermal Darkness (%), Crisp B&W & Dark-Background Invert in Print Settings.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('print');
+                        setPreviewTab('thermal');
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {isBn ? 'ডার্কনেস সেটিংস খুলুন →' : 'Adjust Print Darkness →'}
+                    </button>
+                  </div>
+
                   <div className="pt-2 flex justify-end">
                     <button
                       type="button"
                       onClick={() => handleSave()}
                       disabled={saveStatus === 'saving'}
-                      className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-xs cursor-pointer transition-all flex items-center gap-1.5"
+                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-xs cursor-pointer transition-all flex items-center justify-center gap-1.5"
                     >
                       <Save className="w-3.5 h-3.5" />
                       <span>{isBn ? 'দোকানের তথ্য ও ছবি সংরক্ষণ করুন' : 'Save Shop Details & Branding'}</span>
@@ -2337,6 +2378,352 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                   )}
                 </div>
 
+                {/* 2C. Custom Thermal Print Darkness Studio (Text, Shop Logo & QR / Barcode) */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <label className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-4 h-4 text-slate-800 shrink-0" />
+                        <span>
+                          {isBn
+                            ? 'থার্মাল প্রিন্ট ডার্কনেস ও কনট্রাস্ট কন্ট্রোল (লোগো, QR ও লেখা)'
+                            : 'Thermal Print Darkness & Contrast (Logo, QR, Barcode & Text)'}
+                        </span>
+                      </label>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        {isBn
+                          ? 'এক এক কোম্পানির থার্মাল প্রিন্টারে কালি কম বা বেশি আসে। আলাদাভাবে লেখা, লোগো ও QR কোডের ডার্কনেস বাড়ান বা কমান—ডানদিকের লাইভ প্রিভিউতে সাথে সাথেই দেখুন।'
+                          : 'Tune print density separately for receipt text, your shop logo, and QR/barcode labels. Changes update live in the Thermal POS simulation.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          thermalTextDarkness: 120,
+                          thermalLogoDarkness: 125,
+                          thermalLogoMonochrome: true,
+                          thermalLogoInvert: false,
+                          thermalQrDarkness: 145,
+                        }));
+                        setPreviewTab('thermal');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isBn ? 'ডিফল্ট রিসেট' : 'Reset Defaults'}</span>
+                    </button>
+                  </div>
+
+                  {/* Quick One-Tap Thermal Printer Calibration Presets */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-600 mr-1">
+                      {isBn ? 'কুইক প্রিসেট:' : 'Quick Presets:'}
+                    </span>
+                    {[
+                      {
+                        id: 'light',
+                        label: isBn ? 'হালকা কালি (Light 85%)' : 'Light Ink (85%)',
+                        text: 90,
+                        logo: 80,
+                        qr: 105,
+                      },
+                      {
+                        id: 'balanced',
+                        label: isBn ? 'ব্যালেন্সড (Standard 120%)' : 'Balanced (120%)',
+                        text: 120,
+                        logo: 125,
+                        qr: 145,
+                      },
+                      {
+                        id: 'dark',
+                        label: isBn ? 'গাঢ় কালো (Dark 155%)' : 'Deep Black (155%)',
+                        text: 155,
+                        logo: 155,
+                        qr: 175,
+                      },
+                      {
+                        id: 'ultra',
+                        label: isBn ? 'হাই-কনট্রাস্ট (Ultra 195%)' : 'Ultra Crisp (195%)',
+                        text: 195,
+                        logo: 185,
+                        qr: 215,
+                      },
+                    ].map((preset) => {
+                      const active =
+                        (formData.thermalTextDarkness ?? 120) === preset.text &&
+                        (formData.thermalLogoDarkness ?? 125) === preset.logo &&
+                        (formData.thermalQrDarkness ?? 145) === preset.qr;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalTextDarkness: preset.text,
+                              thermalLogoDarkness: preset.logo,
+                              thermalQrDarkness: preset.qr,
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3">
+                    {/* Slider 1: Thermal Text & Borders Darkness */}
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-900">
+                            {isBn ? '১. থার্মাল লেখা ও বর্ডার ডার্কনেস (Text Ink)' : '1. Receipt Text & Divider Darkness'}
+                          </span>
+                          <p className="text-[11px] text-slate-500">
+                            {isBn
+                              ? 'ইনভয়েসের সব লেখা, দাম এবং লাইন কতটা মোটা ও গাঢ় প্রিন্ট হবে তা ঠিক করুন (৭০% - ২২০%)।'
+                              : 'Adjust how bold and dark receipt text, prices, and borders print (70% - 220%).'}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-xs font-black tabular-nums">
+                          {formData.thermalTextDarkness ?? 120}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalTextDarkness: Math.max(70, (prev.thermalTextDarkness ?? 120) - 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Decrease text darkness"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="range"
+                          min={70}
+                          max={220}
+                          step={5}
+                          value={formData.thermalTextDarkness ?? 120}
+                          onChange={(e) => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalTextDarkness: Number(e.target.value),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="flex-1 h-2 accent-slate-900 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalTextDarkness: Math.min(220, (prev.thermalTextDarkness ?? 120) + 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Increase text darkness"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Slider 2: Shop Logo Darkness + Crisp B&W & Dark-Logo Invert */}
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-900">
+                            {isBn ? '২. দোকানের লোগো ডার্কনেস ও প্রিন্ট ক্ল্যারিটি (Logo)' : '2. Shop Logo Darkness & Thermal Clarity'}
+                          </span>
+                          <p className="text-[11px] text-slate-500">
+                            {isBn
+                              ? 'রঙিন বা গাঢ় ব্যাকগ্রাউন্ডের লোগো থার্মালে কালচে দেখালে কমান (<১০০%) বা "ডার্কার ব্যাকগ্রাউন্ড ইনভার্ট" চালু করে দেখুন।'
+                              : 'Lower (<100%) to brighten dark/muddy logos, raise (>100%) for bold stamps, or enable Invert for dark-box logos.'}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-blue-900 text-white font-mono text-xs font-black tabular-nums">
+                          {formData.thermalLogoDarkness ?? 125}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalLogoDarkness: Math.max(50, (prev.thermalLogoDarkness ?? 125) - 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Lighten logo"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="range"
+                          min={50}
+                          max={250}
+                          step={5}
+                          value={formData.thermalLogoDarkness ?? 125}
+                          onChange={(e) => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalLogoDarkness: Number(e.target.value),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="flex-1 h-2 accent-blue-700 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalLogoDarkness: Math.min(250, (prev.thermalLogoDarkness ?? 125) + 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Darken logo"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
+                        <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-slate-900 block">
+                              {isBn ? 'ক্রিস্প সাদাকালো (Crisp B&W)' : 'Crisp B&W Thermal Mode'}
+                            </span>
+                            <span className="text-[10.5px] text-slate-500 block">
+                              {isBn ? 'রঙিন লোগো পরিষ্কার সাদাকালো করবে' : 'Converts color gradients cleanly for 1-bit printers'}
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formData.thermalLogoMonochrome !== false}
+                            onChange={(e) => {
+                              setFormData((prev) => ({
+                                ...prev,
+                                thermalLogoMonochrome: e.target.checked,
+                              }));
+                              setPreviewTab('thermal');
+                            }}
+                            className="w-4 h-4 accent-blue-700 cursor-pointer shrink-0"
+                          />
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-slate-900 block">
+                              {isBn ? 'কালো ব্যাকগ্রাউন্ড সাদা করুন (Invert)' : 'Invert Dark Logo Background'}
+                            </span>
+                            <span className="text-[10.5px] text-slate-500 block">
+                              {isBn ? 'ডার্ক বক্স লোগোকে পরিষ্কার সাদা স্ট্যাম্প বানাবে' : 'Turns dark-box logos into crisp black-on-white stamps'}
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formData.thermalLogoInvert === true}
+                            onChange={(e) => {
+                              setFormData((prev) => ({
+                                ...prev,
+                                thermalLogoInvert: e.target.checked,
+                              }));
+                              setPreviewTab('thermal');
+                            }}
+                            className="w-4 h-4 accent-blue-700 cursor-pointer shrink-0"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Slider 3: QR Code & Barcode Darkness */}
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-900">
+                            {isBn ? '৩. QR কোড ও বারকোড ডার্কনেস (Payment + VAT QR)' : '3. QR Code & Barcode Darkness (Payment + VAT QR)'}
+                          </span>
+                          <p className="text-[11px] text-slate-500">
+                            {isBn
+                              ? 'স্ক্যানিং সহজ করতে পেমেন্ট QR, ভ্যাট QR ও বারকোডের কালো দাগগুলো হালকা বা আরও গাঢ় করুন (৭০% - ২৫০%)।'
+                              : 'Fine-tune ink contrast for Payment QR, VAT verification QR & inline barcodes (70% - 250%).'}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-indigo-900 text-white font-mono text-xs font-black tabular-nums">
+                          {formData.thermalQrDarkness ?? 145}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalQrDarkness: Math.max(70, (prev.thermalQrDarkness ?? 145) - 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Decrease QR darkness"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="range"
+                          min={70}
+                          max={250}
+                          step={5}
+                          value={formData.thermalQrDarkness ?? 145}
+                          onChange={(e) => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalQrDarkness: Number(e.target.value),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="flex-1 h-2 accent-indigo-700 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              thermalQrDarkness: Math.min(250, (prev.thermalQrDarkness ?? 145) + 5),
+                            }));
+                            setPreviewTab('thermal');
+                          }}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                          aria-label="Increase QR darkness"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* 3. A4 Invoice Default Print Color Mode (Color vs B&W) */}
                 <div className="bg-blue-50/70 p-4 rounded-xl border border-blue-200/80 space-y-3">
                   <div className="flex items-center justify-between">
@@ -2657,7 +3044,13 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       {waBackendStatus?.status !== 'connected' ? (
                         <button
                           type="button"
-                          onClick={() => handleWaConnect(waBackendStatus?.status === 'qr_ready')}
+                          onClick={() =>
+                            handleWaConnect(
+                              waBackendStatus?.status === 'qr_ready' ||
+                                waBackendStatus?.status === 'error' ||
+                                Boolean(waBackendError)
+                            )
+                          }
                           disabled={waActionBusy}
                           className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
                         >
@@ -2685,6 +3078,25 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {(waBackendStatus?.updateRequired ||
+                    /update required|connection failure|\b405\b|outdated/i.test(waBackendError || '')) && (
+                    <div className="p-3 rounded-xl bg-amber-50 border-2 border-amber-300 text-[11.5px] text-amber-950 space-y-1">
+                      <div className="font-black flex items-center gap-1.5 text-amber-900">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          {isBn
+                            ? 'নতুন WhatsApp আপডেট এসেছে — সার্ভিস আপডেট প্রয়োজন'
+                            : 'New WhatsApp Update Detected — Service Update Needed'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-amber-900">
+                        {isBn
+                          ? 'WhatsApp নতুন প্রোটোকল আপডেট দেওয়ায় কানেকশন আটকেছে। প্রথমে "QR কোড তৈরি করুন" আবার চেষ্টা করুন; তাতেও ঠিক না হলে কোডে WhatsApp লাইব্রেরি আপডেট করে GitHub-এ push এবং নতুন PC Release দিন।'
+                          : 'WhatsApp updated its Web protocol. Try clicking "Generate WhatsApp QR" once first; if it still fails, update the WhatsApp package, push to GitHub, and publish a new PC Release.'}
+                      </p>
+                    </div>
+                  )}
 
                   {waBackendError && (
                     <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-800 flex items-center gap-2">
@@ -3188,10 +3600,20 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
 
             {/* PREVIEW 1: THERMAL RECEIPT SIMULATION */}
             {previewTab === 'thermal' && (
-              <div className="bg-slate-100 p-4 rounded-xl flex justify-center">
-                <div className="bg-white text-black p-4 rounded shadow border border-slate-300 w-full max-w-[285px] font-mono text-[10px] space-y-2 select-none">
+              <div className="bg-slate-100 p-4 rounded-xl flex flex-col items-center gap-2.5">
+                <div
+                  className="bg-white p-4 rounded shadow border border-slate-300 w-full max-w-[285px] font-mono text-[10px] space-y-2 select-none"
+                  style={{
+                    color: previewDarkness.textColorHex,
+                    fontWeight: previewDarkness.textWeight,
+                    WebkitTextStroke: previewDarkness.textStrokeCss,
+                  }}
+                >
                   {/* Thermal Header: QR ("Scan To Pay") + Logo side-by-side if QR added, else Logo centered */}
-                  <div className="text-center pb-2 border-b border-dashed border-black">
+                  <div
+                    className="text-center pb-2"
+                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                  >
                     {formData.paymentQrUrl && formData.paymentQrUrl.trim() ? (
                       <div className="flex items-start justify-center gap-2.5 mb-1.5">
                         <div className="flex flex-col items-center shrink-0">
@@ -3202,10 +3624,11 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                               width: `${Math.min(100, Math.round((formData.paymentQrSizePx || 64) * 0.85))}px`,
                               height: `${Math.min(100, Math.round((formData.paymentQrSizePx || 64) * 0.85))}px`,
                               imageRendering: 'pixelated',
+                              filter: previewDarkness.qrFilterCss,
                             }}
                             className="object-contain bg-white"
                           />
-                          <span className="text-[8.5px] font-black text-black leading-tight mt-0.5 text-center">
+                          <span className="text-[8.5px] font-black leading-tight mt-0.5 text-center">
                             {formData.paymentQrLabel?.trim() || 'Scan To Pay'}
                           </span>
                         </div>
@@ -3215,6 +3638,7 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                           style={{
                             width: `${Math.min(96, Math.round((formData.logoSizePx || 48) * 0.85))}px`,
                             height: `${Math.min(96, Math.round((formData.logoSizePx || 48) * 0.85))}px`,
+                            filter: previewDarkness.logoFilterCss,
                           }}
                           className="object-contain rounded-md bg-white shrink-0"
                           referrerPolicy="no-referrer"
@@ -3227,15 +3651,19 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                         style={{
                           width: `${Math.min(96, Math.round((formData.logoSizePx || 48) * 0.85))}px`,
                           height: `${Math.min(96, Math.round((formData.logoSizePx || 48) * 0.85))}px`,
+                          filter: previewDarkness.logoFilterCss,
                         }}
                         className="block object-contain rounded-md mx-auto mb-1 bg-white"
                         referrerPolicy="no-referrer"
                       />
                     )}
-                    <h4 className="font-extrabold text-xs uppercase tracking-tight">
+                    <h4
+                      className="text-xs uppercase tracking-tight"
+                      style={{ fontWeight: previewDarkness.subTextWeight }}
+                    >
                       {formData.shopName}
                     </h4>
-                    <div className="text-[9px] font-bold mt-0.5 flex flex-wrap justify-center gap-x-2">
+                    <div className="text-[9px] mt-0.5 flex flex-wrap justify-center gap-x-2">
                       {formData.crNumber && (
                         <span>
                           {countryLabels.regShort}: {formData.crNumber}
@@ -3247,22 +3675,28 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                         </span>
                       )}
                     </div>
-                    <p className="text-[8.5px] mt-0.5 text-slate-700">
+                    <p className="text-[8.5px] mt-0.5 opacity-90">
                       {formData.address || 'Shop Address'}
                     </p>
-                    <p className="text-[9px] font-bold mt-0.5">TEL: {formData.phone || '—'}</p>
+                    <p className="text-[9px] mt-0.5">TEL: {formData.phone || '—'}</p>
                     {formData.enableVat && (
-                      <div className="mt-1 inline-block px-1.5 py-0.5 border border-black rounded text-[8.5px] font-black uppercase">
+                      <div
+                        className="mt-1 inline-block px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase"
+                        style={{ border: `${previewDarkness.borderPx}px solid ${previewDarkness.textColorHex}` }}
+                      >
                         {isBD ? 'TAX INVOICE • মূসক চালান' : 'TAX INVOICE • فاتورة ضريبية'}
                       </div>
                     )}
                   </div>
 
                   {/* Sample Receipt Body */}
-                  <div className="space-y-0.5 text-[9.5px] border-b border-dashed border-black pb-2">
+                  <div
+                    className="space-y-0.5 text-[9.5px] pb-2"
+                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                  >
                     <div className="flex justify-between">
                       <span>INVOICE #:</span>
-                      <span className="font-bold">INV-2026-1002</span>
+                      <span style={{ fontWeight: previewDarkness.subTextWeight }}>INV-2026-1002</span>
                     </div>
                     <div className="flex justify-between">
                       <span>DATE:</span>
@@ -3274,73 +3708,99 @@ ${formData.shopName || 'Bulbul Phones & Electronics'}`}
                     </div>
                   </div>
 
-                  <div className="space-y-1 text-[9.5px] border-b border-dashed border-black pb-2">
-                    <div className="flex justify-between font-bold">
+                  <div
+                    className="space-y-1 text-[9.5px] pb-2"
+                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                  >
+                    <div className="flex justify-between" style={{ fontWeight: previewDarkness.subTextWeight }}>
                       <span>1x iPhone 15 Pro Max 256GB</span>
                       <span>{(isBD ? 145000 : 445).toFixed(currencyDecimals)} {activeCurrency}</span>
                     </div>
-                    <div className="text-[8.5px] text-slate-600">IMEI: 356984110294821</div>
+                    <div className="text-[8.5px] opacity-85">IMEI: 356984110294821</div>
                   </div>
 
-                  <div className="space-y-0.5 text-[9.5px] border-b border-dashed border-black pb-2">
+                  <div
+                    className="space-y-0.5 text-[9.5px] pb-2"
+                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                  >
                     <div className="flex justify-between">
                       <span>SUBTOTAL:</span>
                       <span>{(isBD ? 126086.96 : 404.545).toFixed(currencyDecimals)} {activeCurrency}</span>
                     </div>
                     {formData.enableVat && (
-                      <div className="flex justify-between font-bold">
+                      <div className="flex justify-between">
                         <span>VAT ({vatRate}%):</span>
                         <span>{(isBD ? 18913.04 : 40.455).toFixed(currencyDecimals)} {activeCurrency}</span>
                       </div>
                     )}
-                    <div className="flex justify-between text-xs font-black pt-1 border-t border-black">
+                    <div
+                      className="flex justify-between text-xs pt-1"
+                      style={{
+                        borderTop: `${previewDarkness.borderPx}px solid ${previewDarkness.textColorHex}`,
+                        fontWeight: previewDarkness.subTextWeight,
+                      }}
+                    >
                       <span>TOTAL PAID:</span>
                       <span>{(isBD ? 145000 : 445).toFixed(currencyDecimals)} {activeCurrency}</span>
                     </div>
                   </div>
 
                   {/* Live Warranty Clause on Thermal */}
-                  <div className="py-1 text-[8.5px] leading-tight text-center border-b border-dashed border-black space-y-0.5">
-                    <p className="font-bold">*** WARRANTY POLICY ***</p>
-                    <p className="whitespace-pre-line text-slate-800 line-clamp-4">
+                  <div
+                    className="py-1 text-[8.5px] leading-tight text-center space-y-0.5"
+                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                  >
+                    <p style={{ fontWeight: previewDarkness.subTextWeight }}>*** WARRANTY POLICY ***</p>
+                    <p className="whitespace-pre-line line-clamp-4">
                       {formData.warrantyPolicy || 'Official shop warranty applies.'}
                     </p>
                   </div>
 
                   {/* Footer Note */}
-                  <div className="text-center pt-1 text-[8px] font-bold uppercase text-slate-700">
+                  <div className="text-center pt-1 text-[8px] uppercase">
                     *** {formData.invoiceFooterNote || 'THANK YOU FOR YOUR BUSINESS'} ***
                   </div>
 
                   {/* Live VAT QR Code Preview */}
                   {formData.enableVat && (
-                    <div className="pt-1.5 mt-1 border-t border-dashed border-black flex flex-col items-center bg-white">
-                      <span className="text-[7.5px] font-black uppercase text-slate-900 mb-1">
+                    <div
+                      className="pt-1.5 mt-1 flex flex-col items-center bg-white"
+                      style={{ borderTop: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                    >
+                      <span className="text-[7.5px] font-black uppercase mb-1">
                         INVOICE QR • SCAN TO VERIFY
                       </span>
-                      <VatQrCodeView
-                        invoice={{
-                          id: 'INV-2026-0042',
-                          date: '2026-11-14T10:30:00.000Z',
-                          customerName: 'Walk-in Customer',
-                          items: [{ productName: 'Samsung S24 Ultra', quantity: 1 }],
-                          subtotal: 404.545,
-                          discount: 0,
-                          tax: +(404.545 * (vatRate / 100)).toFixed(currencyDecimals),
-                          total: +(404.545 * (1 + vatRate / 100)).toFixed(currencyDecimals),
-                          paidAmount: +(404.545 * (1 + vatRate / 100)).toFixed(currencyDecimals),
-                          paymentMethod: isBD ? 'Card' : 'BenefitPay',
-                          paymentStatus: 'Paid',
-                        }}
-                        settings={formData}
-                        shopId={effectiveShopId}
-                        size={96}
-                      />
-                      <span className="text-[7px] font-bold text-slate-700 mt-0.5">
+                      <div style={{ filter: previewDarkness.qrFilterCss }}>
+                        <VatQrCodeView
+                          invoice={{
+                            id: 'INV-2026-0042',
+                            date: '2026-11-14T10:30:00.000Z',
+                            customerName: 'Walk-in Customer',
+                            items: [{ productName: 'Samsung S24 Ultra', quantity: 1 }],
+                            subtotal: 404.545,
+                            discount: 0,
+                            tax: +(404.545 * (vatRate / 100)).toFixed(currencyDecimals),
+                            total: +(404.545 * (1 + vatRate / 100)).toFixed(currencyDecimals),
+                            paidAmount: +(404.545 * (1 + vatRate / 100)).toFixed(currencyDecimals),
+                            paymentMethod: isBD ? 'Card' : 'BenefitPay',
+                            paymentStatus: 'Paid',
+                          }}
+                          settings={formData}
+                          shopId={effectiveShopId}
+                          size={96}
+                        />
+                      </div>
+                      <span className="text-[7px] mt-0.5">
                         {countryLabels.taxMini}: {formData.vatAccountNumber || '—'}
                       </span>
                     </div>
                   )}
+                </div>
+
+                <div className="text-[11px] text-slate-600 tabular-nums text-center">
+                  Text {previewDarkness.textDarkness}% · Logo {previewDarkness.logoDarkness}%
+                  {previewDarkness.logoMonochrome ? ' (B&W' : ' (Color'}
+                  {previewDarkness.logoInvert ? ' + Invert)' : ')'} · QR {previewDarkness.qrDarkness}%
                 </div>
               </div>
             )}

@@ -13,7 +13,7 @@ const BARCODE_PRINTER_REGEX =
   /(\bzebra\b|zdesigner|\bzd\d*\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|godex|argox|\bsato\b|brother\s*ql|dymo)/i;
 
 const THERMAL_RECEIPT_PRINTER_REGEX =
-  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|80mm|58mm|epson\s*tm|\btm-t\d*\b|bixolon|star\s*tsp|sewoo|rp80|gp-)/i;
+  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|sewoo|rongta|\brp\d+\b|hoin|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|citizen\s*ct)/i;
 
 const VIRTUAL_PDF_PRINTER_REGEX =
   /(microsoft\s+print\s+to\s+pdf|onenote|fax|xps\s+document\s+writer|adobe\s+pdf|foxit\s+pdf|cutepdf|pdfcreator|send\s+to\s+onenote)/i;

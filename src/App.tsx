@@ -7424,6 +7424,7 @@ export default function App() {
     if (!webUpdateAvailable && !showDesktopBanner) return null;
     const isDesktopDownloaded = !webUpdateAvailable && desktopUpdateState.status === 'downloaded';
     const isDesktopDownloading = !webUpdateAvailable && desktopUpdateState.status === 'downloading';
+    const isDesktopAvailable = !webUpdateAvailable && desktopUpdateState.status === 'available';
     const isBanglaBanner = !floatingOnAuth && language === 'bn';
 
     return (
@@ -7437,7 +7438,7 @@ export default function App() {
         } w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-blue-700 text-white px-3 sm:px-5 py-2 shadow-lg border-b border-emerald-300/40 flex flex-wrap items-center justify-between gap-2 no-print`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          {isDesktopDownloaded || isDesktopDownloading ? (
+          {isDesktopDownloaded || isDesktopDownloading || isDesktopAvailable ? (
             <Download className="w-4 h-4 shrink-0 text-amber-200 animate-bounce" />
           ) : (
             <RefreshCw className={`w-4 h-4 shrink-0 text-emerald-100 ${isApplyingUpdate ? 'animate-spin' : ''}`} />
@@ -7468,9 +7469,9 @@ export default function App() {
                 ? `নতুন ডেস্কটপ অ্যাপ (${desktopUpdateState.version || 'Latest'}) ডাউনলোড সম্পন্ন — রিস্টার্ট করে ইনস্টল করুন।`
                 : `Desktop App update (${desktopUpdateState.version || 'Latest'}) ready — restart to install.`
             ) : isBanglaBanner ? (
-              `নতুন ডেস্কটপ ভার্সন (${desktopUpdateState.version || ''}) পাওয়া গেছে...`
+              `নতুন PC ডেস্কটপ অ্যাপ (${desktopUpdateState.version || 'Latest'}) এসেছে — এক ক্লিকে অটো আপডেট করুন।`
             ) : (
-              `New Desktop version (${desktopUpdateState.version || ''}) found...`
+              `New PC App update (v${desktopUpdateState.version || 'Latest'}) available — 1-click auto update ready.`
             )}
           </div>
         </div>
@@ -7492,14 +7493,20 @@ export default function App() {
                 : 'Update Now'}
             </button>
           )}
-          {isDesktopDownloaded && (
+          {(isDesktopDownloaded || isDesktopAvailable) && (
             <button
               type="button"
               onClick={() => void installDesktopUpdate()}
               className="px-3 py-1 rounded-lg bg-amber-300 text-slate-950 hover:bg-amber-200 font-black text-xs shadow-sm transition cursor-pointer flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
-              {isBanglaBanner ? 'রিস্টার্ট ও ইনস্টল' : 'Restart & Install'}
+              {isDesktopAvailable
+                ? isBanglaBanner
+                  ? 'অটো আপডেট ও রিস্টার্ট'
+                  : 'Update & Restart'
+                : isBanglaBanner
+                ? 'রিস্টার্ট ও ইনস্টল'
+                : 'Restart & Install'}
             </button>
           )}
           <button

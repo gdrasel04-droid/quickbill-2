@@ -37,6 +37,7 @@ export interface WhatsAppBackendStatusResponse {
   lastError: string | null;
   hasSavedCreds: boolean;
   oneWaySendOnly?: boolean;
+  updateRequired?: boolean;
 }
 
 export interface WhatsAppBackendSendResult {
