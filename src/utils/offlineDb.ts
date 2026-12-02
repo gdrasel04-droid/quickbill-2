@@ -50,11 +50,26 @@ let _dbPromise: Promise<IDBDatabase | null> | null = null;
 const _outboxCache = new Map<string, OfflineSyncMutation>();
 const _inFlightCache = new Map<
   string,
-  { shopId: string; collection: string; docId: string; extraPayload?: any }
+  {
+    shopId: string;
+    collection: string;
+    docId: string;
+    action?: string;
+    payload?: any;
+    extraPayload?: any;
+  }
 >();
 const _recentLocalMutations = new Map<
   string,
-  { shopId: string; collection: string; docId: string; extraPayload?: any; expiresAt: number }
+  {
+    shopId: string;
+    collection: string;
+    docId: string;
+    action?: string;
+    payload?: any;
+    extraPayload?: any;
+    expiresAt: number;
+  }
 >();
 let _outboxHydrated = false;
 let _isFlushingOutbox = false;
@@ -64,7 +79,14 @@ const _listeners = new Set<(snap: OfflineSyncSnapshot) => void>();
 
 export function beginInFlightMutation(
   opKey: string,
-  meta: { shopId: string; collection: string; docId: string; extraPayload?: any }
+  meta: {
+    shopId: string;
+    collection: string;
+    docId: string;
+    action?: string;
+    payload?: any;
+    extraPayload?: any;
+  }
 ): void {
   _inFlightCache.set(opKey, meta);
 }
@@ -78,7 +100,9 @@ export function markRecentLocalMutation(
   collection: string,
   docId: string,
   extraPayload?: any,
-  ttlMs = 30000
+  ttlMs = 30000,
+  action?: string,
+  payload?: any
 ): void {
   if (!shopId || !collection || !docId) return;
   const opKey = `${shopId}::${collection}::${docId}`;
@@ -86,6 +110,8 @@ export function markRecentLocalMutation(
     shopId,
     collection,
     docId,
+    action,
+    payload,
     extraPayload,
     expiresAt: Date.now() + ttlMs,
   });

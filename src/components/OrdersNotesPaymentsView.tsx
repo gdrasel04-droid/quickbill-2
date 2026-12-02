@@ -228,6 +228,9 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
   const [payBankAccountId, setPayBankAccountId] = useState('');
   const [payRefNo, setPayRefNo] = useState('');
   const [payNotes, setPayNotes] = useState('');
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [isSavingPayment, setIsSavingPayment] = useState(false);
 
   // Reset search when switching sub-tabs
   const handleSwitchSubTab = (tab: OrdersNotesTabId) => {
@@ -451,6 +454,7 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
 
   const handleSaveOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingOrder) return;
     if (!orderCustomerName.trim()) {
       await rsAlert(
         isBn ? 'কাস্টমারের নাম লিখুন।' : 'Please enter Customer Name.',
@@ -466,44 +470,53 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const existing = editingOrderId ? saleOrders.find((o) => o.id === editingOrderId) : undefined;
-    const generatedId =
-      existing?.id || generateNextSequentialId('SO', saleOrders);
+    setIsSavingOrder(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const existing = editingOrderId ? saleOrders.find((o) => o.id === editingOrderId) : undefined;
+      const generatedId =
+        existing?.id ||
+        generateNextSequentialId(
+          'SO',
+          saleOrders.map((o) => o.id)
+        );
 
-    const record: SaleOrder = {
-      id: generatedId,
-      orderNumber: existing?.orderNumber || generatedId,
-      date: orderDate || nowIso.slice(0, 10),
-      ...(orderExpectedDate ? { expectedDeliveryDate: orderExpectedDate } : {}),
-      ...(orderCustomerId ? { customerId: orderCustomerId } : {}),
-      customerName: orderCustomerName.trim(),
-      customerPhone: orderCustomerPhone.trim(),
-      ...(orderCustomerAddress.trim()
-        ? { customerAddress: orderCustomerAddress.trim() }
-        : {}),
-      items: orderItems.map((it) => ({
-        ...it,
-        lineTotal: +(Math.max(0, it.quantity * it.sellPrice)).toFixed(3),
-      })),
-      subtotal: orderTotals.subtotal,
-      discount: orderTotals.discount,
-      tax: orderTotals.tax,
-      vatPricingMode: orderVatMode,
-      vatRatePercent: orderTotals.rate,
-      total: orderTotals.total,
-      status: existing?.status === 'converted' ? 'converted' : orderStatus,
-      ...(orderNotes.trim() ? { notes: orderNotes.trim() } : {}),
-      ...(existing?.convertedInvoiceId ? { convertedInvoiceId: existing.convertedInvoiceId } : {}),
-      ...(existing?.convertedAt ? { convertedAt: existing.convertedAt } : {}),
-      createdBy: existing?.createdBy || currentUserName,
-      deviceId: existing?.deviceId || getDeviceId(),
-      createdAt: existing?.createdAt || nowIso,
-      updatedAt: nowIso,
-    };
+      const record: SaleOrder = {
+        id: generatedId,
+        orderNumber: existing?.orderNumber || generatedId,
+        date: orderDate || nowIso.slice(0, 10),
+        ...(orderExpectedDate ? { expectedDeliveryDate: orderExpectedDate } : {}),
+        ...(orderCustomerId ? { customerId: orderCustomerId } : {}),
+        customerName: orderCustomerName.trim(),
+        customerPhone: orderCustomerPhone.trim(),
+        ...(orderCustomerAddress.trim()
+          ? { customerAddress: orderCustomerAddress.trim() }
+          : {}),
+        items: orderItems.map((it) => ({
+          ...it,
+          lineTotal: +(Math.max(0, it.quantity * it.sellPrice)).toFixed(3),
+        })),
+        subtotal: orderTotals.subtotal,
+        discount: orderTotals.discount,
+        tax: orderTotals.tax,
+        vatPricingMode: orderVatMode,
+        vatRatePercent: orderTotals.rate,
+        total: orderTotals.total,
+        status: existing?.status === 'converted' ? 'converted' : orderStatus,
+        ...(orderNotes.trim() ? { notes: orderNotes.trim() } : {}),
+        ...(existing?.convertedInvoiceId ? { convertedInvoiceId: existing.convertedInvoiceId } : {}),
+        ...(existing?.convertedAt ? { convertedAt: existing.convertedAt } : {}),
+        createdBy: existing?.createdBy || currentUserName,
+        deviceId: existing?.deviceId || getDeviceId(),
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
 
-    await onSaveSaleOrder(record);
-    setIsOrderModalOpen(false);
+      await onSaveSaleOrder(record);
+      setIsOrderModalOpen(false);
+    } finally {
+      setIsSavingOrder(false);
+    }
   };
 
   // ==================== CONVERT SALE ORDER TO INVOICE ====================
@@ -635,6 +648,7 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
 
   const handleSaveNoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingNote) return;
     if (!notePartyName.trim()) {
       await rsAlert(
         isBn ? 'পার্টি / কাস্টমারের নাম লিখুন।' : 'Please enter Party Name.',
@@ -649,68 +663,76 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
       );
       return;
     }
-    const prefix = currentNoteType === 'credit' ? 'CN' : 'DN';
-    const existingOfType = creditDebitNotes.filter((n) => n.noteType === currentNoteType);
-    const noteId = generateNextSequentialId(prefix, existingOfType);
-    const chosenBank =
-      noteSettlementMode === 'bank'
-        ? activeBanks.find((b) => b.id === noteBankAccountId) || activeBanks[0]
-        : undefined;
-    const nowIso = new Date().toISOString();
+    setIsSavingNote(true);
+    try {
+      const prefix = currentNoteType === 'credit' ? 'CN' : 'DN';
+      const existingOfType = creditDebitNotes.filter((n) => n.noteType === currentNoteType);
+      const noteId = generateNextSequentialId(
+        prefix,
+        existingOfType.map((n) => n.id)
+      );
+      const chosenBank =
+        noteSettlementMode === 'bank'
+          ? activeBanks.find((b) => b.id === noteBankAccountId) || activeBanks[0]
+          : undefined;
+      const nowIso = new Date().toISOString();
 
-    const refInvoice =
-      currentNoteType === 'credit' && noteRefDocId
-        ? invoices.find((i) => i.id === noteRefDocId)
-        : undefined;
-    const refPurchase =
-      currentNoteType === 'debit' && noteRefDocId
-        ? purchases.find((p) => p.id === noteRefDocId)
-        : undefined;
+      const refInvoice =
+        currentNoteType === 'credit' && noteRefDocId
+          ? invoices.find((i) => i.id === noteRefDocId)
+          : undefined;
+      const refPurchase =
+        currentNoteType === 'debit' && noteRefDocId
+          ? purchases.find((p) => p.id === noteRefDocId)
+          : undefined;
 
-    const note: CreditDebitNote = {
-      id: noteId,
-      noteNumber: noteId,
-      noteType: currentNoteType,
-      date: noteDate || nowIso.slice(0, 10),
-      partyType: currentNoteType === 'credit' ? 'customer' : 'supplier',
-      ...(notePartyId ? { partyId: notePartyId } : {}),
-      partyName: notePartyName.trim(),
-      ...(notePartyPhone.trim() ? { partyPhone: notePartyPhone.trim() } : {}),
-      referenceType: refInvoice ? 'invoice' : refPurchase ? 'purchase' : 'manual',
-      ...(noteRefDocId ? { referenceId: noteRefDocId } : {}),
-      ...(refInvoice ? { referenceInvoiceId: refInvoice.id, referenceBillNo: refInvoice.id } : {}),
-      ...(refPurchase
-        ? {
-            referencePurchaseId: refPurchase.id,
-            referenceBillNo: refPurchase.supplierInvoiceNo || refPurchase.billNumber || refPurchase.id,
-          }
-        : {}),
-      reason:
-        noteReason.trim() ||
-        (currentNoteType === 'credit' ? 'Sales Credit Note / Return' : 'Supplier Debit Note / Return'),
-      taxableAmount: noteComputedVat.taxable,
-      vatRatePercent: noteComputedVat.rate,
-      vatAmount: noteComputedVat.vatAmount,
-      totalAmount: noteComputedVat.totalAmount,
-      settlementMode: noteSettlementMode,
-      ...(noteSettlementMode === 'cash' ? { paymentMethod: 'Cash' as PaymentMethod } : {}),
-      ...(noteSettlementMode === 'bank'
-        ? {
-            paymentMethod: 'Bank Transfer' as PaymentMethod,
-            bankAccountId: chosenBank?.id,
-            bankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
-          }
-        : {}),
-      status: 'active',
-      ...(noteRemarks.trim() ? { notes: noteRemarks.trim() } : {}),
-      createdBy: currentUserName,
-      deviceId: getDeviceId(),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+      const note: CreditDebitNote = {
+        id: noteId,
+        noteNumber: noteId,
+        noteType: currentNoteType,
+        date: noteDate || nowIso.slice(0, 10),
+        partyType: currentNoteType === 'credit' ? 'customer' : 'supplier',
+        ...(notePartyId ? { partyId: notePartyId } : {}),
+        partyName: notePartyName.trim(),
+        ...(notePartyPhone.trim() ? { partyPhone: notePartyPhone.trim() } : {}),
+        referenceType: refInvoice ? 'invoice' : refPurchase ? 'purchase' : 'manual',
+        ...(noteRefDocId ? { referenceId: noteRefDocId } : {}),
+        ...(refInvoice ? { referenceInvoiceId: refInvoice.id, referenceBillNo: refInvoice.id } : {}),
+        ...(refPurchase
+          ? {
+              referencePurchaseId: refPurchase.id,
+              referenceBillNo: refPurchase.supplierInvoiceNo || refPurchase.billNumber || refPurchase.id,
+            }
+          : {}),
+        reason:
+          noteReason.trim() ||
+          (currentNoteType === 'credit' ? 'Sales Credit Note / Return' : 'Supplier Debit Note / Return'),
+        taxableAmount: noteComputedVat.taxable,
+        vatRatePercent: noteComputedVat.rate,
+        vatAmount: noteComputedVat.vatAmount,
+        totalAmount: noteComputedVat.totalAmount,
+        settlementMode: noteSettlementMode,
+        ...(noteSettlementMode === 'cash' ? { paymentMethod: 'Cash' as PaymentMethod } : {}),
+        ...(noteSettlementMode === 'bank'
+          ? {
+              paymentMethod: 'Bank Transfer' as PaymentMethod,
+              bankAccountId: chosenBank?.id,
+              bankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
+            }
+          : {}),
+        status: 'active',
+        ...(noteRemarks.trim() ? { notes: noteRemarks.trim() } : {}),
+        createdBy: currentUserName,
+        deviceId: getDeviceId(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
 
-    await onSaveCreditDebitNote(note);
-    setIsNoteModalOpen(false);
+      await onSaveCreditDebitNote(note);
+      setIsNoteModalOpen(false);
+    } finally {
+      setIsSavingNote(false);
+    }
   };
 
   // ==================== PAYMENT IN / OUT HANDLERS ====================
@@ -753,6 +775,7 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
 
   const handleSavePaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingPayment) return;
     const cleanAmt = +Math.max(0, Number(payAmount) || 0).toFixed(3);
     if (!payPartyName.trim()) {
       await rsAlert(
@@ -776,69 +799,77 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
       return;
     }
 
-    const prefix = currentPayDir === 'in' ? 'PIN' : 'POUT';
-    const existingOfDir = partyPayments.filter((p) => p.direction === currentPayDir);
-    const voucherId = generateNextSequentialId(prefix, existingOfDir);
-    const nowIso = new Date().toISOString();
-    const chosenBank = activeBanks.find((b) => b.id === payBankAccountId);
+    setIsSavingPayment(true);
+    try {
+      const prefix = currentPayDir === 'in' ? 'PIN' : 'POUT';
+      const existingOfDir = partyPayments.filter((p) => p.direction === currentPayDir);
+      const voucherId = generateNextSequentialId(
+        prefix,
+        existingOfDir.map((p) => p.id)
+      );
+      const nowIso = new Date().toISOString();
+      const chosenBank = activeBanks.find((b) => b.id === payBankAccountId);
 
-    const settlementFields: Partial<PartyPaymentRecord> =
-      currentPayDir === 'in'
-        ? buildRecordPaymentFields({
-            paymentMethod: payMethod,
-            paidAmount: cleanAmt,
-            bankAccounts: activeBanks,
-            selectedBankId: payBankAccountId,
-            dateIso: payDate || nowIso.slice(0, 10),
-          })
-        : isBankLinkedPaymentMethod(payMethod)
-        ? {
-            bankAccountId: chosenBank?.id,
-            bankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
-            settlementStatus: 'settled',
-            settledDate: payDate || nowIso.slice(0, 10),
-            settledBankAccountId: chosenBank?.id,
-            settledBankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
-          }
-        : {};
+      const settlementFields: Partial<PartyPaymentRecord> =
+        currentPayDir === 'in'
+          ? buildRecordPaymentFields({
+              paymentMethod: payMethod,
+              paidAmount: cleanAmt,
+              bankAccounts: activeBanks,
+              selectedBankId: payBankAccountId,
+              dateIso: payDate || nowIso.slice(0, 10),
+            })
+          : isBankLinkedPaymentMethod(payMethod)
+          ? {
+              bankAccountId: chosenBank?.id,
+              bankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
+              settlementStatus: 'settled',
+              settledDate: payDate || nowIso.slice(0, 10),
+              settledBankAccountId: chosenBank?.id,
+              settledBankName: chosenBank ? formatBankAccountLabel(chosenBank) : 'Bank Account',
+            }
+          : {};
 
-    let referenceLabel: string | undefined;
-    if (payRefType === 'invoice' && payRefId) {
-      referenceLabel = `Invoice ${payRefId}`;
-    } else if (payRefType === 'purchase' && payRefId) {
-      const p = purchases.find((x) => x.id === payRefId);
-      referenceLabel = `Purchase ${p?.supplierInvoiceNo || p?.billNumber || payRefId}`;
-    } else if (payRefType === 'customer_due' && payRefId) {
-      referenceLabel = `Due ${payRefId}`;
+      let referenceLabel: string | undefined;
+      if (payRefType === 'invoice' && payRefId) {
+        referenceLabel = `Invoice ${payRefId}`;
+      } else if (payRefType === 'purchase' && payRefId) {
+        const p = purchases.find((x) => x.id === payRefId);
+        referenceLabel = `Purchase ${p?.supplierInvoiceNo || p?.billNumber || payRefId}`;
+      } else if (payRefType === 'customer_due' && payRefId) {
+        referenceLabel = `Due ${payRefId}`;
+      }
+
+      const record: PartyPaymentRecord = {
+        id: voucherId,
+        voucherNumber: voucherId,
+        receiptNumber: voucherId,
+        direction: currentPayDir,
+        date: payDate || nowIso.slice(0, 10),
+        partyType: currentPayDir === 'in' ? 'customer' : 'supplier',
+        ...(payPartyId ? { partyId: payPartyId } : {}),
+        partyName: payPartyName.trim(),
+        ...(payPartyPhone.trim() ? { partyPhone: payPartyPhone.trim() } : {}),
+        referenceType: payRefId ? payRefType : 'on_account',
+        ...(payRefId ? { referenceId: payRefId } : {}),
+        ...(referenceLabel ? { referenceLabel } : {}),
+        appliedToTarget: Boolean(payRefId && payRefType !== 'on_account'),
+        amount: cleanAmt,
+        paymentMethod: payMethod,
+        ...settlementFields,
+        ...(payRefNo.trim() ? { referenceNo: payRefNo.trim() } : {}),
+        ...(payNotes.trim() ? { notes: payNotes.trim() } : {}),
+        createdBy: currentUserName,
+        deviceId: getDeviceId(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      await onSavePartyPayment(record);
+      setIsPaymentModalOpen(false);
+    } finally {
+      setIsSavingPayment(false);
     }
-
-    const record: PartyPaymentRecord = {
-      id: voucherId,
-      voucherNumber: voucherId,
-      receiptNumber: voucherId,
-      direction: currentPayDir,
-      date: payDate || nowIso.slice(0, 10),
-      partyType: currentPayDir === 'in' ? 'customer' : 'supplier',
-      ...(payPartyId ? { partyId: payPartyId } : {}),
-      partyName: payPartyName.trim(),
-      ...(payPartyPhone.trim() ? { partyPhone: payPartyPhone.trim() } : {}),
-      referenceType: payRefId ? payRefType : 'on_account',
-      ...(payRefId ? { referenceId: payRefId } : {}),
-      ...(referenceLabel ? { referenceLabel } : {}),
-      appliedToTarget: Boolean(payRefId && payRefType !== 'on_account'),
-      amount: cleanAmt,
-      paymentMethod: payMethod,
-      ...settlementFields,
-      ...(payRefNo.trim() ? { referenceNo: payRefNo.trim() } : {}),
-      ...(payNotes.trim() ? { notes: payNotes.trim() } : {}),
-      createdBy: currentUserName,
-      deviceId: getDeviceId(),
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-
-    await onSavePartyPayment(record);
-    setIsPaymentModalOpen(false);
   };
 
   // ==================== PDF & EXCEL EXPORTS ====================
@@ -2426,9 +2457,10 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black cursor-pointer"
+                  disabled={isSavingOrder}
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-black cursor-pointer"
                 >
-                  {isBn ? 'সেল অর্ডার সেভ করুন' : 'Save Sale Order'}
+                  {isSavingOrder ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...') : (isBn ? 'সেল অর্ডার সেভ করুন' : 'Save Sale Order')}
                 </button>
               </div>
             </form>
@@ -2896,9 +2928,10 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black cursor-pointer"
+                  disabled={isSavingNote}
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black cursor-pointer"
                 >
-                  {isBn ? 'সেভ করুন' : 'Save Note'}
+                  {isSavingNote ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...') : (isBn ? 'সেভ করুন' : 'Save Note')}
                 </button>
               </div>
             </form>
@@ -3221,13 +3254,14 @@ export const OrdersNotesPaymentsView: React.FC<OrdersNotesPaymentsViewProps> = (
                 </button>
                 <button
                   type="submit"
-                  className={`px-5 py-2 rounded-xl text-white font-black cursor-pointer ${
+                  disabled={isSavingPayment}
+                  className={`px-5 py-2 rounded-xl text-white font-black disabled:opacity-60 cursor-pointer ${
                     currentPayDir === 'in'
                       ? 'bg-emerald-600 hover:bg-emerald-700'
                       : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
-                  {isBn ? 'ভাউচার সেভ করুন' : 'Save Voucher'}
+                  {isSavingPayment ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...') : (isBn ? 'ভাউচার সেভ করুন' : 'Save Voucher')}
                 </button>
               </div>
             </form>

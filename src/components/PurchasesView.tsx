@@ -1968,14 +1968,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         createFreshPurchaseTab(tabs.findIndex((t) => t.tabUid === activeTab.tabUid) + 1, tabs)
       );
     }
-      alert(
+      void rsAlert(
         isBn
           ? dueAmt > 0
             ? `ক্রয় রেকর্ড (${purchaseId}) সংরক্ষিত হয়েছে!\nবাকি টাকা (${formatCurrency(dueAmt, settings.currency)}) সাপ্লায়ার (${activeTab.supplierName}) এর বাকি তালিকায় যুক্ত হয়েছে।`
             : `ক্রয় রেকর্ড (${purchaseId}) সফলভাবে সংরক্ষিত হয়েছে এবং স্টক আপডেট হয়েছে!`
           : dueAmt > 0
             ? `Purchase record (${purchaseId}) saved!\nRemaining due (${formatCurrency(dueAmt, settings.currency)}) recorded under Supplier Due for ${activeTab.supplierName}.`
-            : `Purchase record (${purchaseId}) successfully saved & inventory stock restocked!`
+            : `Purchase record (${purchaseId}) successfully saved & inventory stock restocked!`,
+        isBn ? 'ক্রয় সংরক্ষিত' : 'Purchase Saved'
       );
     } finally {
       setTimeout(() => {

@@ -40,6 +40,7 @@ import {
   getCloudSyncMode,
   setCloudSyncMode,
   getDeviceId,
+  getLastCloudSyncForShop,
   getOfflineSnapshot,
   getPendingOutboxIdsFor,
   getQueuedOutboxMutations,
@@ -54,6 +55,7 @@ export {
   getCloudSyncMode,
   setCloudSyncMode,
   getDeviceId,
+  getLastCloudSyncForShop,
   getOfflineSnapshot,
   getPendingOutboxIdsFor,
   hydrateOutboxFromIndexedDb,
@@ -432,10 +434,25 @@ async function executeOfflineMutation(
     entry.action === 'batch_delete_invoice' ||
     entry.action === 'batch_delete_transfer';
 
+  const batchRefs =
+    entry.action === 'batch_multi_doc' && Array.isArray(entry.payload)
+      ? entry.payload
+          .filter((op: any) => op && op.collection && op.docId)
+          .map((op: any) => ({ collection: String(op.collection), docId: String(op.docId) }))
+      : undefined;
+
   if (isDeleteAction) {
     clearRecentLocalMutation(entry.shopId, entry.collection, entry.docId);
   } else {
-    markRecentLocalMutation(entry.shopId, entry.collection, entry.docId, entry.extraPayload, 30000);
+    markRecentLocalMutation(
+      entry.shopId,
+      entry.collection,
+      entry.docId,
+      entry.extraPayload,
+      30000,
+      entry.action,
+      batchRefs
+    );
   }
 
   const enrichedEntry = {
@@ -460,6 +477,8 @@ async function executeOfflineMutation(
     shopId: entry.shopId,
     collection: entry.collection,
     docId: entry.docId,
+    action: entry.action,
+    payload: batchRefs,
     extraPayload: entry.extraPayload,
   });
 

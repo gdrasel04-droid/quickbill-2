@@ -60,6 +60,7 @@ import {
   getShopFirstNameCodePrefix,
 } from '../utils/dedupe';
 import { Language } from '../utils/i18n';
+import { rsAlert } from './RSDialog';
 
 interface SupplierConsignmentSummary {
   key: string;
@@ -370,24 +371,25 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
     e.preventDefault();
     if (isSavingEntryRef.current) return;
     if (!consignorName.trim()) {
-      alert(isBn ? 'অনুগ্রহ করে পার্টির নাম লিখুন।' : 'Please enter consignor name.');
+      void rsAlert(isBn ? 'অনুগ্রহ করে পার্টির নাম লিখুন।' : 'Please enter consignor name.', isBn ? 'তথ্য প্রয়োজন' : 'Missing Consignor');
       return;
     }
     const isAccessory = category === 'Accessories';
     if (!model.trim()) {
-      alert(
+      void rsAlert(
         isBn
           ? isAccessory
             ? 'অনুগ্রহ করে এক্সেসরিজ বা পণ্যের বিবরণ লিখুন।'
             : 'অনুগ্রহ করে ফোনের মডেল লিখুন।'
           : isAccessory
           ? 'Please enter accessory / item name.'
-          : 'Please enter phone model.'
+          : 'Please enter phone model.',
+        isBn ? 'তথ্য প্রয়োজন' : 'Missing Model'
       );
       return;
     }
     if (!isAccessory && !imei1.trim()) {
-      alert(isBn ? 'অনুগ্রহ করে IMEI / সিরিয়াল নম্বর লিখুন।' : 'Please enter IMEI or Serial Number.');
+      void rsAlert(isBn ? 'অনুগ্রহ করে IMEI / সিরিয়াল নম্বর লিখুন।' : 'Please enter IMEI or Serial Number.', isBn ? 'IMEI প্রয়োজন' : 'Missing IMEI');
       return;
     }
 
@@ -412,18 +414,20 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
         editingItem?.id
       );
       if (dupCheck.consignmentMatch) {
-        alert(
+        void rsAlert(
           isBn
             ? `IMEI/Serial "${checkCode}" ইতিমধ্যেই কনসাইনমেন্টে (#${dupCheck.consignmentMatch.voucherNo} - ${dupCheck.consignmentMatch.brand} ${dupCheck.consignmentMatch.model}) রয়েছে। ডুপ্লিকেট এন্ট্রি অনুমোদিত নয়।`
-            : `IMEI/Serial "${checkCode}" already exists in Consignment (#${dupCheck.consignmentMatch.voucherNo} - ${dupCheck.consignmentMatch.brand} ${dupCheck.consignmentMatch.model}). Duplicate entry is not allowed.`
+            : `IMEI/Serial "${checkCode}" already exists in Consignment (#${dupCheck.consignmentMatch.voucherNo} - ${dupCheck.consignmentMatch.brand} ${dupCheck.consignmentMatch.model}). Duplicate entry is not allowed.`,
+          isBn ? 'ডুপ্লিকেট IMEI' : 'Duplicate IMEI'
         );
         return;
       }
       if (dupCheck.stockMatch) {
-        alert(
+        void rsAlert(
           isBn
             ? `IMEI/Serial "${checkCode}" ইতিমধ্যেই ইনভেন্টরি স্টকে ("${dupCheck.stockMatch.name}") রয়েছে। ডুপ্লিকেট স্টক তৈরি করা যাবে না।`
-            : `IMEI/Serial "${checkCode}" already exists in Inventory ("${dupCheck.stockMatch.name}"). Duplicate stock cannot be added.`
+            : `IMEI/Serial "${checkCode}" already exists in Inventory ("${dupCheck.stockMatch.name}"). Duplicate stock cannot be added.`,
+          isBn ? 'ডুপ্লিকেট স্টক' : 'Duplicate Stock'
         );
         return;
       }
@@ -1338,7 +1342,10 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
       doc.save(`Consignment-Statement-${safeSupplierName}-${todayStr}.pdf`);
     } catch (err) {
       console.error('[Supplier Consignment PDF Error]', err);
-      alert(isBn ? 'PDF তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।' : 'Could not generate PDF. Please try again.');
+      void rsAlert(
+        isBn ? 'PDF তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।' : 'Could not generate PDF. Please try again.',
+        isBn ? 'PDF ত্রুটি' : 'PDF Error'
+      );
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -1468,7 +1475,10 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
 
   const sendSupplierWhatsAppSummary = (supplier: SupplierConsignmentSummary) => {
     if (!supplier.phone || !supplier.phone.trim()) {
-      alert(isBn ? 'এই সাপ্লায়ারের ফোন নম্বর সংরক্ষিত নেই।' : 'No phone number saved for this supplier.');
+      void rsAlert(
+        isBn ? 'এই সাপ্লায়ারের ফোন নম্বর সংরক্ষিত নেই।' : 'No phone number saved for this supplier.',
+        isBn ? 'ফোন নম্বর নেই' : 'Missing Phone Number'
+      );
       return;
     }
     const cleanPhone = formatWhatsAppPhoneNumber(supplier.phone);

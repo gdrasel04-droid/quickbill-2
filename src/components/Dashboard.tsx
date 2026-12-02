@@ -66,6 +66,7 @@ import {
   getConsignmentTotals,
   getUninvoicedConsignmentProfit,
 } from '../utils/calculations';
+import { rsAlert } from './RSDialog';
 
 // Helper to format Date into local YYYY-MM-DD string
 const getLocalIsoDate = (d: Date = new Date()): string => {
@@ -639,7 +640,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         setQuickExportNotice(null);
       }, 7000);
     } catch (err: any) {
-      alert(`Export failed: ${err?.message || 'Unknown error'}`);
+      void rsAlert(`Export failed: ${err?.message || 'Unknown error'}`, 'Export Error');
     }
   };
 

@@ -79,6 +79,7 @@ import { getActiveStorageShopId } from '../utils/storage';
 import { DEFAULT_MAIN_SHOP_ID } from '../utils/rbac';
 import { createInstantInvoiceCanvas, isMobileDevice, preloadLogoImage, preloadOptionalImage } from '../utils/whatsappDispatch';
 import { shouldShowVatQr } from '../utils/vatQrGenerator';
+import { rsAlert } from './RSDialog';
 
 interface InvoiceMakerProps {
   invoice: Invoice;
@@ -957,7 +958,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
 
   const handleRemoveEditItem = (index: number) => {
     if (editItems.length <= 1) {
-      alert('An invoice must contain at least one item.');
+      void rsAlert('An invoice must contain at least one item.', 'Invoice Items');
       return;
     }
     setEditItems((prev) => prev.filter((_, i) => i !== index));
@@ -965,7 +966,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
 
   const handleAddNewItemToInvoice = () => {
     if (!newItemName.trim()) {
-      alert('Please enter product name.');
+      void rsAlert('Please enter product name.', 'Missing Product');
       return;
     }
     const priceNum = parseFloat(newItemPrice) || 0;
@@ -999,7 +1000,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
 
   const commitInvoiceEdits = (confirmedBankId?: string) => {
     if (editItems.length === 0) {
-      alert('Invoice must have at least one product.');
+      void rsAlert('Invoice must have at least one product.', 'Invoice Items');
       return;
     }
 
@@ -1120,7 +1121,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
 
   const handleSaveInvoiceEdits = () => {
     if (editItems.length === 0) {
-      alert('Invoice must have at least one product.');
+      void rsAlert('Invoice must have at least one product.', 'Invoice Items');
       return;
     }
     const finalEditPaid = +Math.max(0, Math.min(editGrandTotal, Number(editPaidAmount) || 0)).toFixed(3);

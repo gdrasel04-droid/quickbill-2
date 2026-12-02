@@ -190,8 +190,10 @@ export const mergeLocalAndRemoteById = <
     return false;
   });
 
+  const localMap = new Map(prevLocal.filter((l) => l && l.id).map((l) => [l.id, l]));
+
   const mergedRemote = cleanRemote.map((rem) => {
-    const loc = prevLocal.find((l) => l.id === rem.id);
+    const loc = localMap.get(rem.id);
     if (!loc) return rem;
     if (protectedIds && protectedIds.has(rem.id)) {
       return loc;

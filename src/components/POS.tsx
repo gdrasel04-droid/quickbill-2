@@ -1175,10 +1175,11 @@ export const POS: React.FC<POSProps> = ({
       // F10: Loyalty Points
       if (e.key === 'F10') {
         e.preventDefault();
-        alert(
+        void rsAlert(
           isBn
             ? `লয়ালটি পয়েন্টস:\nগ্রাহক: ${activeBill.customerName || 'সাধারণ ক্রেতা'}\nবর্তমান পয়েন্ট: 120 পয়েন্ট (মূল্য: ${formatCurrency(1.2, settings.currency)})`
-            : `Loyalty Points:\nCustomer: ${activeBill.customerName || 'Walk-in Customer'}\nAvailable Balance: 120 Points (Value: ${formatCurrency(1.2, settings.currency)})`
+            : `Loyalty Points:\nCustomer: ${activeBill.customerName || 'Walk-in Customer'}\nAvailable Balance: 120 Points (Value: ${formatCurrency(1.2, settings.currency)})`,
+          isBn ? 'লয়ালটি পয়েন্টস' : 'Loyalty Points'
         );
         return;
       }
@@ -1704,7 +1705,10 @@ export const POS: React.FC<POSProps> = ({
   const handleSendWhatsAppInvoice = async () => {
     if (activeBill.cart.length === 0) {
       if (soundEnabled) playErrorBeep();
-      alert(isBn ? 'বিলটি খালি! অনুগ্রহ করে পণ্য যুক্ত করুন।' : 'Bill is empty! Please scan or search products first.');
+      void rsAlert(
+        isBn ? 'বিলটি খালি! অনুগ্রহ করে পণ্য যুক্ত করুন।' : 'Bill is empty! Please scan or search products first.',
+        isBn ? 'বিল খালি' : 'Empty Bill'
+      );
       return;
     }
 
@@ -1746,7 +1750,10 @@ export const POS: React.FC<POSProps> = ({
     try {
       const canvas = await captureInvoiceSlipCanvas();
       if (!canvas) {
-        alert(isBn ? 'ইনভয়েস ছবি তৈরি করা যায়নি।' : 'Could not generate invoice photo.');
+        void rsAlert(
+          isBn ? 'ইনভয়েস ছবি তৈরি করা যায়নি।' : 'Could not generate invoice photo.',
+          isBn ? 'ছবি তৈরি ব্যর্থ' : 'Photo Error'
+        );
         return;
       }
 
@@ -2169,7 +2176,12 @@ export const POS: React.FC<POSProps> = ({
               <span className="text-slate-300">|</span>
               <button
                 type="button"
-                onClick={() => alert(`POS System Version 2.4.0\nRetail POS Edition\nReady for Barcode Guns & Thermal Printers`)}
+                onClick={() =>
+                  void rsAlert(
+                    `POS System Version 2.4.0\nRetail POS Edition\nReady for Barcode Guns & Thermal Printers`,
+                    'POS System Info'
+                  )
+                }
                 className="hover:text-blue-700 cursor-pointer"
               >
                 Versions
@@ -2704,7 +2716,7 @@ export const POS: React.FC<POSProps> = ({
                       updateActiveBill((prev) => ({ ...prev, selectedRowIndex: 0 }));
                       setIsQtyModalOpen(true);
                     } else {
-                      alert('Please select or add an item first.');
+                      void rsAlert('Please select or add an item first.', 'Select Item');
                     }
                   }}
                   className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 rounded-lg bg-blue-100/80 hover:bg-blue-200/90 active:bg-blue-300 text-blue-900 border border-blue-200/90 font-bold text-[11px] sm:text-xs text-center transition-all shadow-2xs cursor-pointer flex items-center justify-center gap-1"
@@ -2723,7 +2735,7 @@ export const POS: React.FC<POSProps> = ({
                       updateActiveBill((prev) => ({ ...prev, selectedRowIndex: 0 }));
                       setIsItemDiscountModalOpen(true);
                     } else {
-                      alert('Please select an item first.');
+                      void rsAlert('Please select an item first.', 'Select Item');
                     }
                   }}
                   className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 rounded-lg bg-blue-100/80 hover:bg-blue-200/90 active:bg-blue-300 text-blue-900 border border-blue-200/90 font-bold text-[11px] sm:text-xs text-center transition-all shadow-2xs cursor-pointer flex items-center justify-center gap-1"
@@ -2746,7 +2758,7 @@ export const POS: React.FC<POSProps> = ({
                         message: `Removed: ${removed}`,
                       });
                     } else {
-                      alert('Please select an item to remove.');
+                      void rsAlert('Please select an item to remove.', 'Select Item');
                     }
                   }}
                   className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 rounded-lg bg-blue-100/80 hover:bg-blue-200/90 active:bg-blue-300 text-blue-900 border border-blue-200/90 font-bold text-[11px] sm:text-xs text-center transition-all shadow-2xs cursor-pointer flex items-center justify-center gap-1"
@@ -2768,7 +2780,7 @@ export const POS: React.FC<POSProps> = ({
                         };
                       });
                     } else {
-                      alert('Please select an item first.');
+                      void rsAlert('Please select an item first.', 'Select Item');
                     }
                   }}
                   className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 rounded-lg bg-blue-100/80 hover:bg-blue-200/90 active:bg-blue-300 text-blue-900 border border-blue-200/90 font-bold text-[11px] sm:text-xs text-center transition-all shadow-2xs cursor-pointer flex items-center justify-center gap-1"
@@ -2802,10 +2814,11 @@ export const POS: React.FC<POSProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    alert(
+                    void rsAlert(
                       isBn
                         ? `লয়ালটি পয়েন্টস:\nগ্রাহক: ${activeBill.customerName || 'সাধারণ ক্রেতা'}\nপয়েন্ট জমা: 120 পয়েন্ট`
-                        : `Loyalty Points:\nCustomer: ${activeBill.customerName || 'Walk-in Customer'}\nAvailable Balance: 120 Points`
+                        : `Loyalty Points:\nCustomer: ${activeBill.customerName || 'Walk-in Customer'}\nAvailable Balance: 120 Points`,
+                      isBn ? 'লয়ালটি পয়েন্টস' : 'Loyalty Points'
                     );
                   }}
                   className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 rounded-lg bg-blue-100/80 hover:bg-blue-200/90 active:bg-blue-300 text-blue-900 border border-blue-200/90 font-bold text-[11px] sm:text-xs text-center transition-all shadow-2xs cursor-pointer flex items-center justify-center gap-1"

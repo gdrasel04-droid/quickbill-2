@@ -125,6 +125,7 @@ export const GodownView: React.FC<GodownViewProps> = ({
   const [gStatus, setGStatus] = useState<'active' | 'inactive'>('active');
   const [gIsDefault, setGIsDefault] = useState(false);
   const [gNotes, setGNotes] = useState('');
+  const [isSavingGodown, setIsSavingGodown] = useState(false);
 
   const activeGodowns = useMemo(
     () => godowns.filter((g) => g.status !== 'inactive'),
@@ -448,29 +449,35 @@ export const GodownView: React.FC<GodownViewProps> = ({
 
   const handleSaveGodownSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingGodown) return;
     const trimmed = gName.trim();
     if (!trimmed) {
       void rsAlert(isBn ? 'গোডাউনের নাম লিখুন।' : 'Godown name is required.', 'Validation');
       return;
     }
-    const nowIso = new Date().toISOString();
-    const record: Godown = {
-      id: editingGodown ? editingGodown.id : generateNextGodownId(godowns),
-      name: trimmed,
-      code: gCode.trim() || undefined,
-      location: gLocation.trim() || undefined,
-      managerName: gManager.trim() || undefined,
-      phone: gPhone.trim() || undefined,
-      status: gStatus,
-      isDefault: gIsDefault,
-      notes: gNotes.trim() || undefined,
-      createdAt: editingGodown ? editingGodown.createdAt : nowIso,
-      updatedAt: nowIso,
-    };
-    await onSaveGodown(record);
-    setIsGodownModalOpen(false);
-    if (!toLocationId) {
-      setToLocationId(record.id);
+    setIsSavingGodown(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const record: Godown = {
+        id: editingGodown ? editingGodown.id : generateNextGodownId(godowns),
+        name: trimmed,
+        code: gCode.trim() || undefined,
+        location: gLocation.trim() || undefined,
+        managerName: gManager.trim() || undefined,
+        phone: gPhone.trim() || undefined,
+        status: gStatus,
+        isDefault: gIsDefault,
+        notes: gNotes.trim() || undefined,
+        createdAt: editingGodown ? editingGodown.createdAt : nowIso,
+        updatedAt: nowIso,
+      };
+      await onSaveGodown(record);
+      setIsGodownModalOpen(false);
+      if (!toLocationId) {
+        setToLocationId(record.id);
+      }
+    } finally {
+      setIsSavingGodown(false);
     }
   };
 
@@ -1703,9 +1710,14 @@ export const GodownView: React.FC<GodownViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                  disabled={isSavingGodown}
+                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold cursor-pointer"
                 >
-                  {editingGodown ? (isBn ? 'আপডেট করুন' : 'Update Godown') : (isBn ? 'সেভ করুন' : 'Create Godown')}
+                  {isSavingGodown
+                    ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...')
+                    : editingGodown
+                    ? (isBn ? 'আপডেট করুন' : 'Update Godown')
+                    : (isBn ? 'সেভ করুন' : 'Create Godown')}
                 </button>
               </div>
             </form>

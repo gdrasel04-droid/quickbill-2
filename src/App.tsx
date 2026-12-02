@@ -177,6 +177,7 @@ import {
   getCloudSyncMode,
   setCloudSyncMode,
   getDeviceId,
+  getLastCloudSyncForShop,
   hydrateOutboxFromIndexedDb,
   setOutboxAllowedShopId,
   subscribeOutboxInvoiceReconciled,
@@ -1162,37 +1163,58 @@ export default function App() {
       applyHydratedShopDatasets(hydrated);
     });
 
+    let wasOffline = !isBrowserOnline();
+    const isEconomyPullStale = (maxAgeMs: number) => {
+      const lastIso = getLastCloudSyncForShop(activeShopIdRef.current);
+      if (!lastIso) return true;
+      const ts = Date.parse(lastIso);
+      return Number.isNaN(ts) || Date.now() - ts >= maxAgeMs;
+    };
+
     const tryFlushNow = async () => {
       if (!isBrowserOnline()) return;
       const res = await flushOfflineOutbox();
       if (!cancelled && res.synced > 0) {
         setLastSyncTime(new Date());
         setIsCloudSynced(true);
-        if (getCloudSyncMode() === 'economy') {
-          void manualSyncRef.current();
-        }
       }
     };
 
     const handleOnline = () => {
+      const cameBackOnline = wasOffline;
+      wasOffline = false;
       setIsOnline(true);
+      const isEconomy = getCloudSyncMode() === 'economy';
+      const hasPending = getOfflineSnapshot().pendingCount > 0;
+      const shouldPull = isEconomy && (cameBackOnline || isEconomyPullStale(3 * 60 * 1000));
+      if (isEconomy && !hasPending && !shouldPull) {
+        return;
+      }
       void resumeFirestoreNetwork().then(async () => {
-        await tryFlushNow();
-        if (!cancelled && getCloudSyncMode() === 'economy') {
+        if (hasPending) {
+          await tryFlushNow();
+        }
+        if (!cancelled && shouldPull) {
           await manualSyncRef.current();
         }
       });
     };
     const handleOffline = () => {
+      wasOffline = true;
       setIsOnline(false);
       setIsCloudSynced(false);
     };
     const handleFocusOrConnectionChange = () => {
       const onlineNow = isBrowserOnline();
-      setIsOnline(onlineNow);
-      if (onlineNow) {
-        void resumeFirestoreNetwork().then(() => tryFlushNow());
+      if (!onlineNow) {
+        wasOffline = true;
       }
+      setIsOnline(onlineNow);
+      if (!onlineNow) return;
+      if (getCloudSyncMode() === 'economy' && getOfflineSnapshot().pendingCount === 0) {
+        return;
+      }
+      void resumeFirestoreNetwork().then(() => tryFlushNow());
     };
 
     window.addEventListener('online', handleOnline);
@@ -1204,13 +1226,14 @@ export default function App() {
     // Always hydrate outbox from IndexedDB BEFORE initial flush check on cold boot
     void hydrateOutboxFromIndexedDb().then(() => {
       if (cancelled) return;
-      if (isBrowserOnline()) {
+      if (isBrowserOnline() && getOfflineSnapshot().pendingCount > 0) {
         void tryFlushNow();
       }
     });
 
     const flushInterval = setInterval(() => {
       const onlineNow = isBrowserOnline();
+      if (!onlineNow) wasOffline = true;
       setIsOnline((prev) => (prev === onlineNow ? prev : onlineNow));
       if (onlineNow && getOfflineSnapshot().pendingCount > 0) {
         void tryFlushNow();
@@ -1232,23 +1255,36 @@ export default function App() {
   // Tab Visibility Idle-Sleep (pauses Firestore network if tab stays hidden > 2 mins to cut cloud reads)
   useEffect(() => {
     let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+    let hiddenAt: number | null = null;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
         if (sleepTimer) clearTimeout(sleepTimer);
         sleepTimer = setTimeout(() => {
           void pauseFirestoreNetwork();
         }, 120000);
       } else {
+        const hiddenDurationMs = hiddenAt ? Date.now() - hiddenAt : 0;
+        hiddenAt = null;
         if (sleepTimer) {
           clearTimeout(sleepTimer);
           sleepTimer = null;
         }
-        if (isBrowserOnline() && syncMode === 'live') {
-          void resumeFirestoreNetwork().then(() => flushOfflineOutbox());
-        } else if (isBrowserOnline()) {
-          void flushOfflineOutbox().then(() => {
+        if (!isBrowserOnline()) return;
+        if (syncMode === 'live') {
+          void resumeFirestoreNetwork().then(() =>
+            getOfflineSnapshot().pendingCount > 0 ? flushOfflineOutbox() : Promise.resolve()
+          );
+        } else {
+          if (getOfflineSnapshot().pendingCount > 0) {
+            void flushOfflineOutbox();
+          }
+          const lastIso = getLastCloudSyncForShop(activeShopIdRef.current);
+          const lastTs = lastIso ? Date.parse(lastIso) : NaN;
+          const isStale = Number.isNaN(lastTs) || Date.now() - lastTs >= 10 * 60 * 1000;
+          if (hiddenDurationMs >= 5 * 60 * 1000 || isStale) {
             void manualSyncRef.current();
-          });
+          }
         }
       }
     };
@@ -1779,8 +1815,23 @@ export default function App() {
     if (activeShopId !== DEFAULT_MAIN_SHOP_ID && (settings.logoUrl || '').trim() === '/logo.jpg') return;
 
     const sig = `${activeShopId}|${settings.shopName.trim()}|${settings.logoUrl || ''}`;
-    if (lastSyncedPublicBrandingSigRef.current === sig) return;
+    const brandingLsKey = `bulbul_synced_branding_sig_v1_${activeShopId}`;
+    let persistedSig = '';
+    try {
+      persistedSig = localStorage.getItem(brandingLsKey) || '';
+    } catch {
+      // ignore
+    }
+    if (lastSyncedPublicBrandingSigRef.current === sig || persistedSig === sig) {
+      lastSyncedPublicBrandingSigRef.current = sig;
+      return;
+    }
     lastSyncedPublicBrandingSigRef.current = sig;
+    try {
+      localStorage.setItem(brandingLsKey, sig);
+    } catch {
+      // ignore
+    }
     void syncPublicShopBranding(activeShopId, settings.shopName, settings.logoUrl);
   }, [isOnline, authSession, activeShopId, settings.shopName, settings.logoUrl]);
 
@@ -2037,9 +2088,23 @@ export default function App() {
             (subShopId === DEFAULT_MAIN_SHOP_ID || (savedSettings.logoUrl || '').trim() !== '/logo.jpg')
           ) {
             const sig = `${subShopId}|${savedSettings.shopName.trim()}|${savedSettings.logoUrl || ''}`;
-            if (lastSyncedPublicBrandingSigRef.current !== sig) {
+            const brandingLsKey = `bulbul_synced_branding_sig_v1_${subShopId}`;
+            let persistedSig = '';
+            try {
+              persistedSig = localStorage.getItem(brandingLsKey) || '';
+            } catch {
+              // ignore
+            }
+            if (lastSyncedPublicBrandingSigRef.current !== sig && persistedSig !== sig) {
               lastSyncedPublicBrandingSigRef.current = sig;
+              try {
+                localStorage.setItem(brandingLsKey, sig);
+              } catch {
+                // ignore
+              }
               void syncPublicShopBranding(subShopId, savedSettings.shopName, savedSettings.logoUrl);
+            } else {
+              lastSyncedPublicBrandingSigRef.current = sig;
             }
           }
         }
@@ -2972,17 +3037,18 @@ export default function App() {
     // 1. Immediately and synchronously persist both updated inventory & new invoice to localStorage
     saveStoredInventory(updatedInventory);
 
-    let updatedInvoices: Invoice[] = [];
+    let didPersistInvoices = false;
     setInvoices((prev) => {
       const filtered = prev.filter((inv) => inv.id !== newInvoice.id);
-      updatedInvoices = [newInvoice, ...filtered];
+      const updatedInvoices = [newInvoice, ...filtered];
       saveStoredInvoices(updatedInvoices);
+      didPersistInvoices = true;
       return updatedInvoices;
     });
 
-    // Ensure immediate persistence even if state update batching occurs
-    if (updatedInvoices.length === 0) {
-      updatedInvoices = [newInvoice, ...invoices.filter((inv) => inv.id !== newInvoice.id)];
+    // Ensure immediate persistence even if React 18 defers state updater execution
+    if (!didPersistInvoices) {
+      const updatedInvoices = [newInvoice, ...invoices.filter((inv) => inv.id !== newInvoice.id)];
       saveStoredInvoices(updatedInvoices);
     }
 
@@ -3251,15 +3317,26 @@ export default function App() {
     }
 
     try {
-      await syncSaveInvoice(stampedInvoice);
-      if (changedInventoryItems.length > 0) {
-        await Promise.all(changedInventoryItems.map((item) => syncSaveInventoryItem(item)));
-      }
+      const batchOps: MultiDocBatchOp[] = [
+        { collection: 'invoices', docId: stampedInvoice.id, data: stampedInvoice },
+      ];
+      changedInventoryItems.forEach((item) => {
+        batchOps.push({ collection: 'inventory', docId: item.id, data: item });
+      });
       if (autoCust.changed && autoCust.savedCustomer) {
-        await syncSaveCustomer(autoCust.savedCustomer);
+        batchOps.push({
+          collection: 'customers',
+          docId: autoCust.savedCustomer.id,
+          data: autoCust.savedCustomer,
+        });
       }
-      if (changedConsignments.length > 0) {
-        await Promise.all(changedConsignments.map((c) => syncSaveConsignment(c)));
+      changedConsignments.forEach((c) => {
+        batchOps.push({ collection: 'consignments', docId: c.id, data: c });
+      });
+      if (batchOps.length === 1) {
+        await syncSaveInvoice(stampedInvoice);
+      } else {
+        await syncMultiDocBatch(`inv-edit-${stampedInvoice.id}-${Date.now()}`, batchOps);
       }
       setIsCloudSynced(true);
     } catch (err) {
@@ -3688,7 +3765,9 @@ export default function App() {
     } else if (payload.actionType === 'return' && payload.restoreStock && itemsToRestore.length > 0) {
       const syntheticItems: SaleItem[] = [];
       itemsToRestore.forEach((r) => {
-        const orig = targetInvoice.items[r.itemIndex];
+        const orig =
+          targetInvoice.items[r.itemIndex] ||
+          targetInvoice.items.find((it) => it.productId === r.productId);
         if (!orig) return;
         syntheticItems.push({
           ...orig,
@@ -3931,20 +4010,35 @@ export default function App() {
       curr && curr.id === updatedInvoice.id ? updatedInvoice : curr
     );
 
-    // 6. Sync invoice, restored inventory batches, consignments & customer advance credit to Firestore
+    // 6. Atomically sync invoice, all restored inventory items, consignments & customer advance credit to Firestore
     try {
-      await syncSaveInvoice(
-        updatedInvoice,
-        changedRestoredItems.length > 0 ? changedRestoredItems : undefined
-      );
-      if (changedConsignments.length > 0) {
-        await Promise.all(changedConsignments.map((c) => syncSaveConsignment(c)));
-      }
+      const batchOps: MultiDocBatchOp[] = [
+        { collection: 'invoices', docId: updatedInvoice.id, data: updatedInvoice },
+      ];
+      changedRestoredItems.forEach((item) => {
+        batchOps.push({ collection: 'inventory', docId: item.id, data: item });
+      });
+      changedConsignments.forEach((c) => {
+        batchOps.push({ collection: 'consignments', docId: c.id, data: c });
+      });
       if (updatedCustomerToSync) {
-        await syncSaveCustomer(updatedCustomerToSync);
+        batchOps.push({
+          collection: 'customers',
+          docId: updatedCustomerToSync.id,
+          data: updatedCustomerToSync,
+        });
       }
       if (newAdvanceRecordToSync) {
-        await syncSaveCustomerAdvance(newAdvanceRecordToSync);
+        batchOps.push({
+          collection: 'customerAdvances',
+          docId: newAdvanceRecordToSync.id,
+          data: newAdvanceRecordToSync,
+        });
+      }
+      if (batchOps.length === 1) {
+        await syncSaveInvoice(updatedInvoice);
+      } else {
+        await syncMultiDocBatch(`inv-ret-${updatedInvoice.id}-${Date.now()}`, batchOps);
       }
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
@@ -4679,13 +4773,18 @@ export default function App() {
       setActiveInvoice(newInvoice);
 
       try {
-        await Promise.all([
-          syncSaveInvoice(newInvoice),
-          syncSaveRepair(updatedRepair),
-          ...(autoCust.changed && autoCust.savedCustomer
-            ? [syncSaveCustomer(autoCust.savedCustomer)]
-            : []),
-        ]);
+        const batchOps: MultiDocBatchOp[] = [
+          { collection: 'invoices', docId: newInvoice.id, data: newInvoice },
+          { collection: 'repairs', docId: updatedRepair.id, data: updatedRepair },
+        ];
+        if (autoCust.changed && autoCust.savedCustomer) {
+          batchOps.push({
+            collection: 'customers',
+            docId: autoCust.savedCustomer.id,
+            data: autoCust.savedCustomer,
+          });
+        }
+        await syncMultiDocBatch(`rep-inv-${updatedRepair.id}-${newInvoice.id}`, batchOps);
         setIsCloudSynced(true);
         setLastSyncTime(new Date());
       } catch (err) {
@@ -4931,7 +5030,6 @@ export default function App() {
     setCustomers((prev) => {
       const list = computeNextCustomers(prev);
       customersRef.current = list;
-      saveStoredCustomers(list);
       return list;
     });
 
@@ -5019,7 +5117,6 @@ export default function App() {
     setCustomers((prev) => {
       const filtered = prev.filter((c) => c.id !== customerId);
       customersRef.current = filtered;
-      saveStoredCustomers(filtered);
       return filtered;
     });
 
