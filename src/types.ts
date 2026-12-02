@@ -321,11 +321,11 @@ export interface ShopSettings {
   publicVerifyBaseUrl?: string; // Optional public HTTPS URL (e.g. https://your-shop.netlify.app) for Desktop/Offline POS QR links
   desktopThermalLeftMarginMm?: number; // Custom offset in mm for centering desktop thermal receipts (default: 0 for fit-paper)
   thermalFitMode?: 'fit-paper' | 'centered'; // 'fit-paper' (default) fills full 80mm/58mm roll with no side gap; 'centered' uses custom offset
-  thermalTextDarkness?: number; // Custom thermal text & border darkness percentage (70-220, default 120)
-  thermalLogoDarkness?: number; // Custom thermal shop logo darkness/contrast percentage (50-250, default 125)
+  thermalTextDarkness?: number; // Custom thermal text & border darkness percentage (70-220, default 135)
+  thermalLogoDarkness?: number; // Custom thermal shop logo darkness/contrast percentage (50-250, default 130)
   thermalLogoMonochrome?: boolean; // Convert shop logo to crisp monochrome grayscale for thermal print (default true)
   thermalLogoInvert?: boolean; // Invert light/dark on shop logo so dark-background logos print as crisp black-on-white stamps
-  thermalQrDarkness?: number; // Custom thermal QR & barcode darkness/contrast percentage (70-250, default 145)
+  thermalQrDarkness?: number; // Custom thermal QR & barcode darkness/contrast percentage (70-250, default 165)
   a4PrintColorMode?: 'color' | 'bw'; // 'color' (vivid royal blue/green) vs 'bw' (monochrome black & white)
   a4InvoiceTheme?: A4InvoiceTheme; // Selectable A4 invoice visual theme
   openingCashBalance?: number; // Starting Cash Drawer balance

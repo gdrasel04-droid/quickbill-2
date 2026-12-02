@@ -47,11 +47,19 @@ interface InternalWhatsAppSession {
   generation: number;
   failureRetries: number;
   updateRequired: boolean;
+  credsWriteChain: Promise<void>;
 }
 
 const WA_SESSIONS_ROOT = path.resolve(process.cwd(), '.wa-sessions');
+const EPOCH_FILE_PATH = path.join(WA_SESSIONS_ROOT, '.wa-epoch');
+// Increment WA_SESSION_EPOCH only when pushing a major breaking WhatsApp protocol update
+const WA_SESSION_EPOCH = '1';
+const WA_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const SAFE_SHOP_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB safety cap
+
+let cachedWaVersion: [number, number, number] | undefined;
+let cachedWaVersionAt = 0;
 
 const silentLogger: SocketConfig['logger'] = {
   level: 'silent',
@@ -84,10 +92,68 @@ function resolveShopSessionDir(safeShopId: string): string {
 function hasSavedCredsOnDisk(safeShopId: string): boolean {
   try {
     const credsPath = path.resolve(resolveShopSessionDir(safeShopId), 'creds.json');
-    return fs.existsSync(credsPath);
+    if (!fs.existsSync(credsPath)) return false;
+    const raw = fs.readFileSync(credsPath, 'utf8');
+    if (!raw || raw.length < 10) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && parsed.registered === true && (parsed.me?.id || parsed.noiseKey));
   } catch {
     return false;
   }
+}
+
+function ensureEpochCompatibilitySync(): void {
+  try {
+    fs.mkdirSync(WA_SESSIONS_ROOT, { recursive: true });
+    if (!fs.existsSync(EPOCH_FILE_PATH)) {
+      fs.writeFileSync(EPOCH_FILE_PATH, WA_SESSION_EPOCH, 'utf8');
+      return;
+    }
+    const existingEpoch = String(fs.readFileSync(EPOCH_FILE_PATH, 'utf8') || '').trim();
+    if (existingEpoch && existingEpoch !== WA_SESSION_EPOCH) {
+      const entries = fs.readdirSync(WA_SESSIONS_ROOT, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory() && SAFE_SHOP_ID_RE.test(entry.name)) {
+          fs.rmSync(path.join(WA_SESSIONS_ROOT, entry.name), { recursive: true, force: true });
+        }
+      }
+      fs.writeFileSync(EPOCH_FILE_PATH, WA_SESSION_EPOCH, 'utf8');
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+async function resolveStableWaVersion(): Promise<[number, number, number] | undefined> {
+  if (cachedWaVersion && Date.now() - cachedWaVersionAt < WA_VERSION_CACHE_TTL_MS) {
+    return cachedWaVersion;
+  }
+  const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+    ]);
+
+  let version: [number, number, number] | undefined;
+  try {
+    const waLatest = await withTimeout(fetchLatestWaWebVersion({}), 5000);
+    if (waLatest?.version) version = waLatest.version;
+  } catch {
+    // Ignore
+  }
+  if (!version) {
+    try {
+      const latest = await withTimeout(fetchLatestBaileysVersion(), 5000);
+      if (latest?.version) version = latest.version;
+    } catch {
+      // Fallback
+    }
+  }
+  if (version) {
+    cachedWaVersion = version;
+    cachedWaVersionAt = Date.now();
+  }
+  return version;
 }
 
 function extractPhoneFromJid(jid?: string | null): string | null {
@@ -116,6 +182,7 @@ function getOrCreateSession(safeShopId: string): InternalWhatsAppSession {
       generation: 0,
       failureRetries: 0,
       updateRequired: false,
+      credsWriteChain: Promise.resolve(),
     };
     sessions.set(safeShopId, existing);
   }
@@ -174,7 +241,7 @@ export async function getWhatsAppStatus(rawShopId: unknown): Promise<WhatsAppPub
 
   // If saved credentials exist on disk and socket is completely idle, auto-resume silently
   if (
-    session.status === 'disconnected' &&
+    (session.status === 'disconnected' || session.status === 'error') &&
     !session.sock &&
     !session.connectPromise &&
     !session.manualDisconnect &&
@@ -209,6 +276,7 @@ export async function connectWhatsAppSession(
     clearReconnectTimer(session);
 
     await destroySocket(session);
+    await session.credsWriteChain.catch(() => {});
 
     if (options?.forceFreshQr) {
       await removeSavedSessionDir(safeShopId);
@@ -227,22 +295,7 @@ export async function connectWhatsAppSession(
     await fsp.mkdir(sessionDir, { recursive: true });
 
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-
-    let version: [number, number, number] | undefined;
-    try {
-      const waLatest = await fetchLatestWaWebVersion({});
-      if (waLatest?.version) version = waLatest.version;
-    } catch {
-      // Ignore live WA Web check failure and fall back below
-    }
-    if (!version) {
-      try {
-        const latest = await fetchLatestBaileysVersion();
-        version = latest.version;
-      } catch {
-        // Fall back to Baileys default bundled version if version lookup is offline/rate-limited
-      }
-    }
+    const version = await resolveStableWaVersion();
 
     const sock = makeWASocket({
       ...(version ? { version } : {}),
@@ -260,14 +313,16 @@ export async function connectWhatsAppSession(
 
     session.sock = sock;
 
-    sock.ev.on('creds.update', async () => {
-      try {
-        if (session.generation === myGen) {
-          await saveCreds();
-        }
-      } catch (err) {
-        console.error(`[WhatsApp][${safeShopId}] Failed saving creds:`, err);
-      }
+    sock.ev.on('creds.update', () => {
+      session.credsWriteChain = session.credsWriteChain
+        .then(async () => {
+          if (session.generation === myGen) {
+            await saveCreds();
+          }
+        })
+        .catch((err) => {
+          console.error(`[WhatsApp][${safeShopId}] Failed saving creds:`, err);
+        });
     });
 
     sock.ev.on('connection.update', async (update) => {
@@ -293,79 +348,44 @@ export async function connectWhatsAppSession(
         }
       }
 
-      if (connection === 'open') {
-        session.status = 'connected';
-        session.qrDataUrl = null;
-        session.qrUpdatedAt = null;
-        session.lastError = null;
-        session.failureRetries = 0;
-        session.updateRequired = false;
-        session.connectedPhone = extractPhoneFromJid(sock.user?.id);
-        session.connectedName = sock.user?.name?.trim() || null;
-        console.log(
-          `[WhatsApp][${safeShopId}] Connected real device: ${session.connectedPhone || 'linked'}`
-        );
-      }
-
-      if (connection === 'close') {
-        const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
-          ?.output?.statusCode;
-        const errMessage = lastDisconnect?.error?.message || '';
-
-        if (session.manualDisconnect) {
-          session.status = 'disconnected';
+        if (connection === 'open') {
+          session.status = 'connected';
           session.qrDataUrl = null;
           session.qrUpdatedAt = null;
-          session.connectedPhone = null;
-          session.connectedName = null;
-          return;
-        }
-
-        if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-          console.warn(`[WhatsApp][${safeShopId}] Logged out (401). Clearing saved auth state.`);
-          await destroySocket(session);
-          await removeSavedSessionDir(safeShopId);
-          session.status = 'disconnected';
-          session.qrDataUrl = null;
-          session.qrUpdatedAt = null;
-          session.connectedPhone = null;
-          session.connectedName = null;
+          session.lastError = null;
           session.failureRetries = 0;
-          session.lastError = 'Device logged out from WhatsApp. Scan QR again to reconnect.';
-          return;
+          session.updateRequired = false;
+          session.connectedPhone = extractPhoneFromJid(sock.user?.id);
+          session.connectedName = sock.user?.name?.trim() || null;
+          session.credsWriteChain = session.credsWriteChain
+            .then(() => saveCreds())
+            .catch(() => {});
+          console.log(
+            `[WhatsApp][${safeShopId}] Connected real device: ${session.connectedPhone || 'linked'}`
+          );
         }
 
-        const isConnectionFailure =
-          statusCode === 405 ||
-          statusCode === DisconnectReason.forbidden ||
-          statusCode === DisconnectReason.badSession ||
-          statusCode === DisconnectReason.multideviceMismatch ||
-          errMessage.toLowerCase().includes('connection failure');
+        if (connection === 'close') {
+          const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
+            ?.output?.statusCode;
+          const errMessage = lastDisconnect?.error?.message || '';
 
-        if (isConnectionFailure) {
-          session.failureRetries += 1;
-
-          if (!state.creds?.registered && session.failureRetries <= 1) {
-            await destroySocket(session);
-            await removeSavedSessionDir(safeShopId);
-            session.status = 'connecting';
-            session.lastError = null;
-            clearReconnectTimer(session);
-            session.reconnectTimer = setTimeout(() => {
-              if (session.generation === myGen && !session.manualDisconnect) {
-                void connectWhatsAppSession(safeShopId, { forceFreshQr: true }).catch((err) => {
-                  session.status = 'error';
-                  session.lastError = err?.message || 'WhatsApp connection failed.';
-                });
-              }
-            }, 800);
+          if (session.manualDisconnect) {
+            session.status = 'disconnected';
+            session.qrDataUrl = null;
+            session.qrUpdatedAt = null;
+            session.connectedPhone = null;
+            session.connectedName = null;
             return;
           }
 
-          if (session.failureRetries >= 2) {
-            console.warn(
-              `[WhatsApp][${safeShopId}] Repeated connection failure (${statusCode || errMessage}). Clearing broken session.`
-            );
+          const isExplicitLogout =
+            statusCode === DisconnectReason.loggedOut ||
+            statusCode === 401 ||
+            /\b(logged\s*out|device_removed|unpaired)\b/i.test(errMessage);
+
+          if (isExplicitLogout) {
+            console.warn(`[WhatsApp][${safeShopId}] Logged out (401). Clearing saved auth state.`);
             await destroySocket(session);
             await removeSavedSessionDir(safeShopId);
             session.status = 'disconnected';
@@ -374,56 +394,125 @@ export async function connectWhatsAppSession(
             session.connectedPhone = null;
             session.connectedName = null;
             session.failureRetries = 0;
-            session.updateRequired = true;
-            session.lastError =
-              'WhatsApp Update Required: New WhatsApp protocol update detected (Connection Failure). Update the WhatsApp library, push to GitHub, and build/download the latest PC release.';
+            session.lastError = 'Device unlinked from WhatsApp on your phone. Scan QR once to reconnect.';
             return;
           }
-        }
 
-        // QR expired before scanning (Baileys 408 QR refs attempts ended)
-        const isQrTimeout =
-          errMessage.toLowerCase().includes('qr refs attempts ended') ||
-          (!hasSavedCredsOnDisk(safeShopId) && statusCode === DisconnectReason.timedOut);
+          const isRegistered = Boolean(state.creds?.registered) || hasSavedCredsOnDisk(safeShopId);
+          const isConnectionFailure =
+            statusCode === 405 ||
+            statusCode === DisconnectReason.forbidden ||
+            statusCode === DisconnectReason.badSession ||
+            statusCode === DisconnectReason.multideviceMismatch ||
+            errMessage.toLowerCase().includes('connection failure');
 
-        if (isQrTimeout && !state.creds?.registered) {
-          await destroySocket(session);
-          await removeSavedSessionDir(safeShopId);
-          session.status = 'disconnected';
-          session.qrDataUrl = null;
-          session.qrUpdatedAt = null;
-          session.failureRetries = 0;
-          session.lastError = 'QR code expired before scanning. Click Generate QR to try again.';
-          return;
-        }
+          if (isConnectionFailure) {
+            session.failureRetries += 1;
 
-        // Transient error or restartRequired (515) right after QR scan: reconnect seamlessly
-        const shouldReconnect =
-          statusCode === DisconnectReason.restartRequired ||
-          statusCode === DisconnectReason.connectionClosed ||
-          statusCode === DisconnectReason.connectionLost ||
-          statusCode === DisconnectReason.timedOut ||
-          statusCode === DisconnectReason.unavailableService ||
-          Boolean(state.creds?.registered);
-
-        if (shouldReconnect) {
-          session.status = 'connecting';
-          session.lastError = null;
-          clearReconnectTimer(session);
-          session.reconnectTimer = setTimeout(() => {
-            if (session.generation === myGen && !session.manualDisconnect) {
-              void connectWhatsAppSession(safeShopId).catch((err) => {
-                session.status = 'error';
-                session.lastError = err?.message || 'WhatsApp reconnect failed.';
-              });
+            if (!isRegistered) {
+              if (session.failureRetries <= 1) {
+                await destroySocket(session);
+                await removeSavedSessionDir(safeShopId);
+                session.status = 'connecting';
+                session.lastError = null;
+                clearReconnectTimer(session);
+                session.reconnectTimer = setTimeout(() => {
+                  if (session.generation === myGen && !session.manualDisconnect) {
+                    void connectWhatsAppSession(safeShopId, { forceFreshQr: true }).catch((err) => {
+                      session.status = 'error';
+                      session.lastError = err?.message || 'WhatsApp connection failed.';
+                    });
+                  }
+                }, 800);
+                return;
+              }
+              await destroySocket(session);
+              await removeSavedSessionDir(safeShopId);
+              session.status = 'disconnected';
+              session.qrDataUrl = null;
+              session.qrUpdatedAt = null;
+              session.connectedPhone = null;
+              session.connectedName = null;
+              session.failureRetries = 0;
+              session.updateRequired = true;
+              session.lastError =
+                'WhatsApp Update Required: New WhatsApp protocol update detected (Connection Failure). Update the WhatsApp library, push to GitHub, and build/download the latest PC release.';
+              return;
             }
-          }, statusCode === DisconnectReason.restartRequired ? 500 : 2000);
-        } else {
-          session.status = 'error';
-          session.qrDataUrl = null;
-          session.lastError = errMessage || `Connection closed (${statusCode || 'unknown'}).`;
+
+            if (session.failureRetries <= 4) {
+              const delayMs = Math.min(20000, 2000 * session.failureRetries);
+              session.status = 'connecting';
+              session.lastError = null;
+              clearReconnectTimer(session);
+              session.reconnectTimer = setTimeout(() => {
+                if (session.generation === myGen && !session.manualDisconnect) {
+                  void connectWhatsAppSession(safeShopId).catch((err) => {
+                    session.status = 'error';
+                    session.lastError = err?.message || 'WhatsApp reconnect failed.';
+                  });
+                }
+              }, delayMs);
+              return;
+            }
+
+            await destroySocket(session);
+            session.status = 'error';
+            session.qrDataUrl = null;
+            session.qrUpdatedAt = null;
+            session.failureRetries = 0;
+            session.updateRequired =
+              statusCode === 405 || statusCode === DisconnectReason.multideviceMismatch;
+            session.lastError = session.updateRequired
+              ? 'WhatsApp connection paused after repeated 405 errors. Saved login kept — check internet or click Reconnect Saved Session.'
+              : 'Temporary WhatsApp connection error (saved login preserved). Check internet and click Reconnect Saved Session.';
+            return;
+          }
+
+          // QR expired before scanning (Baileys 408 QR refs attempts ended)
+          const isQrTimeout =
+            !isRegistered &&
+            (errMessage.toLowerCase().includes('qr refs attempts ended') ||
+              statusCode === DisconnectReason.timedOut);
+
+          if (isQrTimeout) {
+            await destroySocket(session);
+            await removeSavedSessionDir(safeShopId);
+            session.status = 'disconnected';
+            session.qrDataUrl = null;
+            session.qrUpdatedAt = null;
+            session.failureRetries = 0;
+            session.lastError = 'QR code expired before scanning. Click Generate QR to try again.';
+            return;
+          }
+
+          // Transient error or restartRequired (515) right after QR scan: reconnect seamlessly
+          const shouldReconnect =
+            statusCode === DisconnectReason.restartRequired ||
+            statusCode === DisconnectReason.connectionClosed ||
+            statusCode === DisconnectReason.connectionLost ||
+            statusCode === DisconnectReason.timedOut ||
+            statusCode === DisconnectReason.unavailableService ||
+            isRegistered;
+
+          if (shouldReconnect) {
+            session.status = 'connecting';
+            session.lastError = null;
+            clearReconnectTimer(session);
+            session.reconnectTimer = setTimeout(() => {
+              if (session.generation === myGen && !session.manualDisconnect) {
+                void connectWhatsAppSession(safeShopId).catch((err) => {
+                  session.status = 'error';
+                  session.lastError = err?.message || 'WhatsApp reconnect failed.';
+                });
+              }
+            }, statusCode === DisconnectReason.restartRequired ? 450 : 2200);
+          } else {
+            session.status = 'error';
+            session.qrDataUrl = null;
+            session.lastError = errMessage || `Connection closed (${statusCode || 'unknown'}).`;
+          }
         }
-      }
     });
 
     return toPublicStatus(session);
@@ -506,6 +595,23 @@ export interface SendInvoiceWhatsAppParams {
   country?: unknown;
 }
 
+async function waitForConnectedSocket(
+  session: InternalWhatsAppSession,
+  maxWaitMs: number = 9000
+): Promise<boolean> {
+  if (session.status === 'connected' && session.sock) return true;
+  if (!hasSavedCredsOnDisk(session.shopId) || session.manualDisconnect) return false;
+
+  void connectWhatsAppSession(session.shopId).catch(() => {});
+  const started = Date.now();
+  while (Date.now() - started < maxWaitMs) {
+    if (session.status === 'connected' && session.sock) return true;
+    if (session.status === 'disconnected' && !hasSavedCredsOnDisk(session.shopId)) return false;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return session.status === 'connected' && Boolean(session.sock);
+}
+
 export async function sendWhatsAppInvoiceMessage(params: SendInvoiceWhatsAppParams): Promise<{
   success: boolean;
   messageId: string | null;
@@ -516,11 +622,14 @@ export async function sendWhatsAppInvoiceMessage(params: SendInvoiceWhatsAppPara
   const session = getOrCreateSession(safeShopId);
 
   if (session.status !== 'connected' || !session.sock) {
-    const err = new Error(
-      'WhatsApp is not connected for this shop. Please scan QR code in Shop Settings → WhatsApp.'
-    ) as Error & { statusCode?: number };
-    err.statusCode = 409;
-    throw err;
+    const recovered = await waitForConnectedSocket(session, 9000);
+    if (!recovered) {
+      const err = new Error(
+        'WhatsApp is not connected for this shop. Please scan QR code in Shop Settings → WhatsApp.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 409;
+      throw err;
+    }
   }
 
   const rawPhone = typeof params.phone === 'string' ? params.phone.trim() : '';
@@ -610,6 +719,7 @@ export async function sendWhatsAppInvoiceMessage(params: SendInvoiceWhatsAppPara
 
 export async function initExistingWhatsAppSessions(): Promise<void> {
   try {
+    ensureEpochCompatibilitySync();
     if (!fs.existsSync(WA_SESSIONS_ROOT)) return;
     const entries = await fsp.readdir(WA_SESSIONS_ROOT, { withFileTypes: true });
     for (const entry of entries) {

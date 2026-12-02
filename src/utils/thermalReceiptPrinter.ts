@@ -121,11 +121,11 @@ const clampNum = (val: unknown, min: number, max: number, fallback: number): num
 export const computeThermalDarknessStyles = (
   settings?: Partial<ShopSettings>
 ): ThermalDarknessStyles => {
-  const textDarkness = clampNum(settings?.thermalTextDarkness, 70, 220, 120);
-  const logoDarkness = clampNum(settings?.thermalLogoDarkness, 50, 250, 125);
+  const textDarkness = clampNum(settings?.thermalTextDarkness, 70, 220, 135);
+  const logoDarkness = clampNum(settings?.thermalLogoDarkness, 50, 250, 130);
   const logoMonochrome = settings?.thermalLogoMonochrome !== false;
   const logoInvert = settings?.thermalLogoInvert === true;
-  const qrDarkness = clampNum(settings?.thermalQrDarkness, 70, 250, 145);
+  const qrDarkness = clampNum(settings?.thermalQrDarkness, 70, 250, 165);
 
   const textWeight =
     textDarkness < 90
@@ -155,15 +155,15 @@ export const computeThermalDarknessStyles = (
   const borderPx = +(Math.max(0.8, 1 + (textDarkness - 100) / 110)).toFixed(2);
   const dashedBorderPx = +(Math.max(0.7, 0.9 + (textDarkness - 100) / 130)).toFixed(2);
 
-  // Logo filter: supports lighten (<100%) and crisp darken (>100%) + optional B&W & Invert
+  // Logo filter: high-resolution crisp edge contrast for 203 DPI thermal heads + optional B&W & Invert
   const logoContrast =
     logoDarkness <= 100
-      ? Math.round(92 + (logoDarkness - 50) * 0.56)
-      : Math.round(120 + (logoDarkness - 100) * 1.45);
+      ? Math.round(96 + (logoDarkness - 50) * 0.56)
+      : Math.round(128 + (logoDarkness - 100) * 1.5);
   const logoBrightness =
     logoDarkness <= 100
-      ? Math.round(100 + (100 - logoDarkness) * 1.05)
-      : Math.max(52, Math.round(100 - (logoDarkness - 100) * 0.28));
+      ? Math.round(100 + (100 - logoDarkness) * 1.0)
+      : Math.max(54, Math.round(100 - (logoDarkness - 100) * 0.22));
 
   const logoFilterParts: string[] = [];
   if (logoInvert) logoFilterParts.push('invert(100%)');
@@ -175,12 +175,12 @@ export const computeThermalDarknessStyles = (
   // QR & Barcode filter: high-contrast pure black & white modules
   const qrContrast =
     qrDarkness <= 100
-      ? Math.round(105 + (qrDarkness - 70) * 0.65)
-      : Math.round(125 + (qrDarkness - 100) * 1.5);
+      ? Math.round(110 + (qrDarkness - 70) * 0.65)
+      : Math.round(135 + (qrDarkness - 100) * 1.55);
   const qrBrightness =
     qrDarkness <= 100
       ? Math.round(100 + (100 - qrDarkness) * 0.85)
-      : Math.max(54, Math.round(100 - (qrDarkness - 100) * 0.25));
+      : Math.max(56, Math.round(100 - (qrDarkness - 100) * 0.2));
   const qrFilterCss = `grayscale(100%) contrast(${qrContrast}%) brightness(${qrBrightness}%)`;
 
   return {
@@ -260,7 +260,7 @@ export const cleanupThermalPrintPortal = (): void => {
  * Resolves effective horizontal wrap padding based on thermalFitMode setting.
  * Default 'fit-paper' uses 0.25mm side padding so the receipt fills 100% of the 72mm printable head edge-to-edge.
  */
-const getThermalWrapPadding = (settings: ShopSettings, is58: boolean): string => {
+export const getThermalWrapPadding = (settings: ShopSettings, is58: boolean): string => {
   if (settings.thermalFitMode === 'centered') {
     const customSideMm = Math.max(1, Math.min(12, Number(settings.desktopThermalLeftMarginMm) || 4));
     return `1.5mm ${customSideMm}mm 2.5mm ${customSideMm}mm`;
@@ -760,6 +760,8 @@ export const buildThermalReceiptDocument = (
           border-radius: 6px;
           margin: 0 auto !important;
           display: block !important;
+          image-rendering: -webkit-optimize-contrast;
+          image-rendering: crisp-edges;
           filter: ${darkness.logoFilterCss};
         }
 
@@ -810,6 +812,8 @@ export const buildThermalReceiptDocument = (
           border-radius: 6px;
           display: block;
           background: #ffffff;
+          image-rendering: -webkit-optimize-contrast;
+          image-rendering: crisp-edges;
           filter: ${darkness.logoFilterCss};
         }
 
@@ -1575,6 +1579,8 @@ export const buildThermalRepairTicketDocument = (
           border-radius: 6px;
           margin: 0 auto !important;
           display: block !important;
+          image-rendering: -webkit-optimize-contrast;
+          image-rendering: crisp-edges;
           filter: ${darkness.logoFilterCss};
         }
         .header-brand-row {
@@ -1619,6 +1625,8 @@ export const buildThermalRepairTicketDocument = (
           border-radius: 6px;
           display: block;
           background: #ffffff;
+          image-rendering: -webkit-optimize-contrast;
+          image-rendering: crisp-edges;
           filter: ${darkness.logoFilterCss};
         }
         .shop-title {

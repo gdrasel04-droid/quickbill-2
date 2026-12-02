@@ -30,6 +30,7 @@ import {
   findDuplicateInventoryProduct,
   generateCollisionFreeId,
   generateUniqueBarcodeCode,
+  getShopFirstNameCodePrefix,
   validateCandidateImeis,
 } from '../utils/dedupe';
 import {
@@ -489,7 +490,7 @@ export const Inventory: React.FC<InventoryProps> = ({
   // Open add modal
   const handleOpenAdd = () => {
     setEditingItem(null);
-    const autoBarcode = generateUniqueBarcodeCode(inventory);
+    const autoBarcode = generateUniqueBarcodeCode(inventory, undefined, settings?.shopName);
     setFormData({
       name: '',
       category: 'Other',
@@ -522,7 +523,7 @@ export const Inventory: React.FC<InventoryProps> = ({
       sellPrice: item.sellPrice,
       stockQuantity: item.stockQuantity,
       description: sanitizeItemWarranty(item.description),
-      barcode: item.barcode || generateUniqueBarcodeCode(inventory),
+      barcode: item.barcode || generateUniqueBarcodeCode(inventory, undefined, settings?.shopName),
       imeiText: (item.imeiList || []).join('\n'),
     });
     setFormErrors({});
@@ -585,10 +586,11 @@ export const Inventory: React.FC<InventoryProps> = ({
   const handlePrintFormStickers = () => {
     const imeis = parseImeis(formData.imeiText);
     const availableStock = Math.max(1, Number(formData.stockQuantity) || 1);
+    const shopCodePrefix = getShopFirstNameCodePrefix(settings?.shopName);
     const codes =
       imeis.length > 0
         ? imeis
-        : [formData.barcode || `BBP-${Math.floor(100000 + Math.random() * 900000)}`];
+        : [formData.barcode || `${shopCodePrefix}-${Math.floor(100000 + Math.random() * 900000)}`];
 
     const initialCopies = imeis.length > 0 ? 1 : availableStock;
 
@@ -675,10 +677,11 @@ export const Inventory: React.FC<InventoryProps> = ({
 
     for (let i = 0; i < needed; i++) {
       let candidate = '';
+      const shopCodePrefix = getShopFirstNameCodePrefix(settings?.shopName);
       for (let attempt = 0; attempt < 200; attempt++) {
         if (prefix === 'SN') {
           const rand = Math.floor(100000 + Math.random() * 900000);
-          candidate = `SN-BULBUL-${rand}`;
+          candidate = `SN-${shopCodePrefix}-${rand}`;
         } else {
           let num = prefix;
           while (num.length < 15) {
@@ -813,7 +816,7 @@ export const Inventory: React.FC<InventoryProps> = ({
         : generateCollisionFreeId('prod', inventory.map((i) => i.id));
       const resolvedBarcode =
         formData.barcode?.trim() ||
-        (editingItem ? editingItem.barcode : generateUniqueBarcodeCode(inventory));
+        (editingItem ? editingItem.barcode : generateUniqueBarcodeCode(inventory, undefined, settings?.shopName));
 
       const baseNewItem: InventoryItem = {
         id: resolvedId,
@@ -1881,7 +1884,7 @@ export const Inventory: React.FC<InventoryProps> = ({
                 const previewCode =
                   enteredImeis.length > 0
                     ? enteredImeis[0]
-                    : formData.barcode || `BBP-${Date.now().toString().slice(-6)}`;
+                    : formData.barcode || `${getShopFirstNameCodePrefix(settings?.shopName)}-${Date.now().toString().slice(-6)}`;
                 const totalCodes = enteredImeis.length > 0 ? enteredImeis.length : 1;
 
                 return (
@@ -1938,7 +1941,7 @@ export const Inventory: React.FC<InventoryProps> = ({
                             if (formData.barcode && formData.barcode.trim()) return;
                             setFormData({
                               ...formData,
-                              barcode: generateUniqueBarcodeCode(inventory),
+                              barcode: generateUniqueBarcodeCode(inventory, undefined, settings?.shopName),
                             });
                           }}
                           className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border flex items-center gap-1 shrink-0 transition-colors ${

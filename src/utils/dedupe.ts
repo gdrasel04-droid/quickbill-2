@@ -314,12 +314,42 @@ export const generateUniqueRepairTokenId = (repairs: Pick<RepairJob, 'id'>[]): s
 };
 
 /**
+ * Extracts an uppercase Code128-safe prefix from the first word/name of the active shop
+ * (e.g., "Quick Line Accessories" -> "QUICK", "Rahim Mobile" -> "RAHIM", "A R Telecom" -> "AR").
+ */
+export const getShopFirstNameCodePrefix = (
+  shopName?: string,
+  fallback: string = 'SHOP'
+): string => {
+  const cleanFallback =
+    (fallback || 'SHOP').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'SHOP';
+  const raw = (shopName || '').trim();
+  if (!raw) return cleanFallback;
+
+  const words = raw
+    .split(/[\s\-_/|.&]+/)
+    .map((w) => w.replace(/[^A-Za-z0-9]/g, '').toUpperCase())
+    .filter(Boolean);
+
+  if (words.length === 0) return cleanFallback;
+
+  let prefix = words[0];
+  if (prefix.length === 1 && words.length > 1) {
+    prefix = `${prefix}${words[1]}`;
+  }
+  return prefix.slice(0, 8) || cleanFallback;
+};
+
+/**
  * Generates a unique product barcode that does not collide with any existing item barcode, ID, or IMEI.
  */
 export const generateUniqueBarcodeCode = (
   inventory: InventoryItem[],
-  prefix = 'BBP'
+  prefix?: string,
+  shopName?: string
 ): string => {
+  const resolvedPrefix =
+    (prefix && prefix.trim()) || getShopFirstNameCodePrefix(shopName, 'SHOP');
   const used = new Set<string>();
   for (const item of inventory) {
     if (item.barcode) used.add(item.barcode.trim().toLowerCase());
@@ -330,11 +360,11 @@ export const generateUniqueBarcodeCode = (
   }
 
   for (let i = 0; i < 500; i++) {
-    const code = `${prefix}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const code = `${resolvedPrefix}-${Math.floor(100000 + Math.random() * 900000)}`;
     if (!used.has(code.toLowerCase())) return code;
   }
 
-  return `${prefix}-${Date.now().toString().slice(-6)}`;
+  return `${resolvedPrefix}-${Date.now().toString().slice(-6)}`;
 };
 
 export interface ImeiValidationResult {

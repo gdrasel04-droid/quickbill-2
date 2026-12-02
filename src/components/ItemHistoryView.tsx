@@ -35,6 +35,7 @@ import {
   getActiveCostBatches,
   restoreStockToCostBatches,
 } from '../utils/fifoBatches';
+import { getShopFirstNameCodePrefix } from '../utils/dedupe';
 
 interface ItemHistoryViewProps {
   inventory: InventoryItem[];
@@ -889,7 +890,7 @@ export const ItemHistoryView: React.FC<ItemHistoryViewProps> = ({
       sellPrice: entry.currentSellPrice,
       stockQuantity: entry.currentStock,
       description: '',
-      barcode: entry.barcode || `BBP-${Math.floor(100000 + Math.random() * 900000)}`,
+      barcode: entry.barcode || `${getShopFirstNameCodePrefix(settings?.shopName)}-${Math.floor(100000 + Math.random() * 900000)}`,
       imeiList: entry.imeis || [],
       soldImeiList: [],
       adjustmentHistory: [],

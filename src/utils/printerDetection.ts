@@ -10,10 +10,10 @@ export interface PrinterDeviceLike {
 export type PrinterRole = 'receipt' | 'barcode' | 'a4';
 
 const BARCODE_PRINTER_REGEX =
-  /(\bzebra\b|zdesigner|\bzd\d*\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|godex|argox|\bsato\b|brother\s*ql|dymo)/i;
+  /(\bzebra\b|zdesigner|\bzd\d*\b|\bgk\d+\b|\bgt\d+\b|\bgc\d+\b|\blp\d+\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|te2\d+|ttp-?\d+|godex|argox|\bsato\b|brother\s*ql|dymo|niimbot|phomemo|munbyn\s*itpp)/i;
 
 const THERMAL_RECEIPT_PRINTER_REGEX =
-  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|sewoo|rongta|\brp\d+\b|hoin|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|citizen\s*ct)/i;
+  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|pos[-_\s]?76|thermal|receipt|bill\s*printer|counter\s*printer|slip\s*printer|gainscha|ga-?[ep]\d+|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|72mm|76mm|2\s*inch|3\s*inch|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|mc-?print|sewoo|\bslk[-_\s]?\w+|rongta|\brp\d+\w*\b|hoin|\bhop[-_\s]?\w+|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|\bbtp[-_\s]?\w+|citizen\s*ct|\btvs[-_\s]?\w+|everycom|\bec[-_\s]?\d+\w*|rugtek|\bbp[-_\s]?\d+|zywell|zonerich|sprt|sunmi|seiko|sam4s|custom\s*k\d*|wincor|generic\s*\/?\s*text)/i;
 
 const VIRTUAL_PDF_PRINTER_REGEX =
   /(microsoft\s+print\s+to\s+pdf|onenote|fax|xps\s+document\s+writer|adobe\s+pdf|foxit\s+pdf|cutepdf|pdfcreator|send\s+to\s+onenote)/i;

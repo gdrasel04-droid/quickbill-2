@@ -8,6 +8,11 @@ const SAFE_SHOP_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
+// Increment WA_SESSION_EPOCH ONLY when pushing a major breaking WhatsApp protocol/Baileys update
+// that requires all shops to scan QR once again. Minor app updates keep the same epoch so logins persist.
+const WA_SESSION_EPOCH = '1';
+const WA_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
 let baileysPromise = null;
 async function loadBaileys() {
   if (!baileysPromise) {
@@ -74,8 +79,11 @@ function normalizePhoneDigitsForWhatsApp(rawPhone, shopCountry) {
 
 function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
   const WA_SESSIONS_ROOT = path.resolve(sessionsRootDir);
+  const EPOCH_FILE_PATH = path.join(WA_SESSIONS_ROOT, '.wa-epoch');
   const sessions = new Map();
   let server = null;
+  let cachedWaVersion = null;
+  let cachedWaVersionAt = 0;
 
   function sanitizeShopId(rawShopId) {
     const value = typeof rawShopId === 'string' ? rawShopId.trim() : '';
@@ -96,10 +104,74 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
   function hasSavedCredsOnDisk(safeShopId) {
     try {
       const credsPath = path.resolve(resolveShopSessionDir(safeShopId), 'creds.json');
-      return fs.existsSync(credsPath);
+      if (!fs.existsSync(credsPath)) return false;
+      const raw = fs.readFileSync(credsPath, 'utf8');
+      if (!raw || raw.length < 10) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.registered === true && (parsed.me?.id || parsed.noiseKey));
     } catch {
       return false;
     }
+  }
+
+  function ensureEpochCompatibilitySync() {
+    try {
+      fs.mkdirSync(WA_SESSIONS_ROOT, { recursive: true });
+      if (!fs.existsSync(EPOCH_FILE_PATH)) {
+        // First time writing epoch marker — preserve any existing valid sessions from earlier builds
+        fs.writeFileSync(EPOCH_FILE_PATH, WA_SESSION_EPOCH, 'utf8');
+        return;
+      }
+      const existingEpoch = String(fs.readFileSync(EPOCH_FILE_PATH, 'utf8') || '').trim();
+      if (existingEpoch && existingEpoch !== WA_SESSION_EPOCH) {
+        console.log(
+          `[Electron WA] Major WhatsApp update epoch (${existingEpoch} -> ${WA_SESSION_EPOCH}). Clearing old sessions for fresh QR.`
+        );
+        const entries = fs.readdirSync(WA_SESSIONS_ROOT, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && SAFE_SHOP_ID_RE.test(entry.name)) {
+            fs.rmSync(path.join(WA_SESSIONS_ROOT, entry.name), { recursive: true, force: true });
+          }
+        }
+        fs.writeFileSync(EPOCH_FILE_PATH, WA_SESSION_EPOCH, 'utf8');
+      }
+    } catch (err) {
+      console.warn('[Electron WA] Epoch check warning:', err?.message || err);
+    }
+  }
+
+  async function resolveStableWaVersion(fetchLatestWaWebVersion, fetchLatestBaileysVersion) {
+    if (cachedWaVersion && Date.now() - cachedWaVersionAt < WA_VERSION_CACHE_TTL_MS) {
+      return cachedWaVersion;
+    }
+    const withTimeout = (promise, ms) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('WA version lookup timeout')), ms)),
+      ]);
+
+    let version;
+    try {
+      if (typeof fetchLatestWaWebVersion === 'function') {
+        const waLatest = await withTimeout(fetchLatestWaWebVersion({}), 5000);
+        if (waLatest?.version) version = waLatest.version;
+      }
+    } catch {
+      // Fall back below
+    }
+    if (!version) {
+      try {
+        const latest = await withTimeout(fetchLatestBaileysVersion(), 5000);
+        if (latest?.version) version = latest.version;
+      } catch {
+        // Use bundled Baileys version
+      }
+    }
+    if (version) {
+      cachedWaVersion = version;
+      cachedWaVersionAt = Date.now();
+    }
+    return version;
   }
 
   function extractPhoneFromJid(jid) {
@@ -128,6 +200,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
         generation: 0,
         failureRetries: 0,
         updateRequired: false,
+        credsWriteChain: Promise.resolve(),
       };
       sessions.set(safeShopId, existing);
     }
@@ -184,7 +257,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
     const safeShopId = sanitizeShopId(rawShopId);
     const session = getOrCreateSession(safeShopId);
     if (
-      session.status === 'disconnected' &&
+      (session.status === 'disconnected' || session.status === 'error') &&
       !session.sock &&
       !session.connectPromise &&
       !session.manualDisconnect &&
@@ -214,6 +287,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
       clearReconnectTimer(session);
 
       await destroySocket(session);
+      await session.credsWriteChain.catch(() => {});
 
       if (options.forceFreshQr) {
         await removeSavedSessionDir(safeShopId);
@@ -242,24 +316,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
       } = baileys;
 
       const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-
-      let version;
-      try {
-        if (typeof fetchLatestWaWebVersion === 'function') {
-          const waLatest = await fetchLatestWaWebVersion({});
-          if (waLatest?.version) version = waLatest.version;
-        }
-      } catch {
-        // Ignore live WA Web check failure and fall back below
-      }
-      if (!version) {
-        try {
-          const latest = await fetchLatestBaileysVersion();
-          version = latest.version;
-        } catch {
-          // Fallback to bundled Baileys version
-        }
-      }
+      const version = await resolveStableWaVersion(fetchLatestWaWebVersion, fetchLatestBaileysVersion);
 
       const browserTuple = Browsers?.macOS ? Browsers.macOS('Chrome') : ['Mac OS', 'Chrome', '128.0.0'];
 
@@ -280,14 +337,16 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
 
       session.sock = sock;
 
-      sock.ev.on('creds.update', async () => {
-        try {
-          if (session.generation === myGen) {
-            await saveCreds();
-          }
-        } catch (err) {
-          console.error(`[Electron WA][${safeShopId}] Failed saving creds:`, err);
-        }
+      sock.ev.on('creds.update', () => {
+        session.credsWriteChain = session.credsWriteChain
+          .then(async () => {
+            if (session.generation === myGen) {
+              await saveCreds();
+            }
+          })
+          .catch((err) => {
+            console.error(`[Electron WA][${safeShopId}] Failed saving creds:`, err);
+          });
       });
 
       sock.ev.on('connection.update', async (update) => {
@@ -322,6 +381,10 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
           session.updateRequired = false;
           session.connectedPhone = extractPhoneFromJid(sock.user?.id);
           session.connectedName = sock.user?.name?.trim() || null;
+          // Persist creds cleanly right after opening so login survives immediate restart/reboot
+          session.credsWriteChain = session.credsWriteChain
+            .then(() => saveCreds())
+            .catch(() => {});
         }
 
         if (connection === 'close') {
@@ -337,7 +400,13 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
             return;
           }
 
-          if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+          // Only wipe saved auth if WhatsApp explicitly logged out/unlinked the device (401)
+          const isExplicitLogout =
+            statusCode === DisconnectReason.loggedOut ||
+            statusCode === 401 ||
+            /\b(logged\s*out|device_removed|unpaired)\b/i.test(errMessage);
+
+          if (isExplicitLogout) {
             await destroySocket(session);
             await removeSavedSessionDir(safeShopId);
             session.status = 'disconnected';
@@ -346,10 +415,11 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
             session.connectedPhone = null;
             session.connectedName = null;
             session.failureRetries = 0;
-            session.lastError = 'Device logged out from WhatsApp. Scan QR again to reconnect.';
+            session.lastError = 'Device unlinked from WhatsApp on your phone. Scan QR once to reconnect.';
             return;
           }
 
+          const isRegistered = Boolean(state.creds?.registered) || hasSavedCredsOnDisk(safeShopId);
           const isConnectionFailure =
             statusCode === 405 ||
             statusCode === DisconnectReason.forbidden ||
@@ -360,24 +430,23 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
           if (isConnectionFailure) {
             session.failureRetries = (session.failureRetries || 0) + 1;
 
-            if (!state.creds?.registered && session.failureRetries <= 1) {
-              await destroySocket(session);
-              await removeSavedSessionDir(safeShopId);
-              session.status = 'connecting';
-              session.lastError = null;
-              clearReconnectTimer(session);
-              session.reconnectTimer = setTimeout(() => {
-                if (session.generation === myGen && !session.manualDisconnect) {
-                  void connectWhatsAppSession(safeShopId, { forceFreshQr: true }).catch((err) => {
-                    session.status = 'error';
-                    session.lastError = err?.message || 'WhatsApp connection failed.';
-                  });
-                }
-              }, 800);
-              return;
-            }
-
-            if (session.failureRetries >= 2) {
+            if (!isRegistered) {
+              if (session.failureRetries <= 1) {
+                await destroySocket(session);
+                await removeSavedSessionDir(safeShopId);
+                session.status = 'connecting';
+                session.lastError = null;
+                clearReconnectTimer(session);
+                session.reconnectTimer = setTimeout(() => {
+                  if (session.generation === myGen && !session.manualDisconnect) {
+                    void connectWhatsAppSession(safeShopId, { forceFreshQr: true }).catch((err) => {
+                      session.status = 'error';
+                      session.lastError = err?.message || 'WhatsApp connection failed.';
+                    });
+                  }
+                }, 800);
+                return;
+              }
               await destroySocket(session);
               await removeSavedSessionDir(safeShopId);
               session.status = 'disconnected';
@@ -391,13 +460,43 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
                 'WhatsApp Update Required: New WhatsApp protocol update detected (Connection Failure). Update the WhatsApp library, push to GitHub, and build/download the latest PC release.';
               return;
             }
+
+            // Already registered! Never delete saved creds on transient 405 / network errors — back off & retry silently.
+            if (session.failureRetries <= 4) {
+              const delayMs = Math.min(20000, 2000 * session.failureRetries);
+              session.status = 'connecting';
+              session.lastError = null;
+              clearReconnectTimer(session);
+              session.reconnectTimer = setTimeout(() => {
+                if (session.generation === myGen && !session.manualDisconnect) {
+                  void connectWhatsAppSession(safeShopId).catch((err) => {
+                    session.status = 'error';
+                    session.lastError = err?.message || 'WhatsApp reconnect failed.';
+                  });
+                }
+              }, delayMs);
+              return;
+            }
+
+            await destroySocket(session);
+            session.status = 'error';
+            session.qrDataUrl = null;
+            session.qrUpdatedAt = null;
+            session.failureRetries = 0;
+            session.updateRequired =
+              statusCode === 405 || statusCode === DisconnectReason.multideviceMismatch;
+            session.lastError = session.updateRequired
+              ? 'WhatsApp connection paused after repeated 405 errors. Saved login kept — check internet, click Reconnect Saved Session, or publish a major WhatsApp update.'
+              : 'Temporary WhatsApp connection error (saved login preserved). Check internet and click Reconnect Saved Session.';
+            return;
           }
 
           const isQrTimeout =
-            errMessage.toLowerCase().includes('qr refs attempts ended') ||
-            (!hasSavedCredsOnDisk(safeShopId) && statusCode === DisconnectReason.timedOut);
+            !isRegistered &&
+            (errMessage.toLowerCase().includes('qr refs attempts ended') ||
+              statusCode === DisconnectReason.timedOut);
 
-          if (isQrTimeout && !state.creds?.registered) {
+          if (isQrTimeout) {
             await destroySocket(session);
             await removeSavedSessionDir(safeShopId);
             session.status = 'disconnected';
@@ -414,7 +513,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
             statusCode === DisconnectReason.connectionLost ||
             statusCode === DisconnectReason.timedOut ||
             statusCode === DisconnectReason.unavailableService ||
-            Boolean(state.creds?.registered);
+            isRegistered;
 
           if (shouldReconnect) {
             session.status = 'connecting';
@@ -427,7 +526,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
                   session.lastError = err?.message || 'WhatsApp reconnect failed.';
                 });
               }
-            }, statusCode === DisconnectReason.restartRequired ? 500 : 2000);
+            }, statusCode === DisconnectReason.restartRequired ? 450 : 2200);
           } else {
             session.status = 'error';
             session.qrDataUrl = null;
@@ -461,6 +560,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
       }
     }
     await destroySocket(session);
+    await session.credsWriteChain.catch(() => {});
     await removeSavedSessionDir(safeShopId);
 
     session.status = 'disconnected';
@@ -472,16 +572,33 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
     return toPublicStatus(session);
   }
 
+  async function waitForConnectedSocket(session, maxWaitMs = 9000) {
+    if (session.status === 'connected' && session.sock) return true;
+    if (!hasSavedCredsOnDisk(session.shopId) || session.manualDisconnect) return false;
+
+    void connectWhatsAppSession(session.shopId).catch(() => {});
+    const started = Date.now();
+    while (Date.now() - started < maxWaitMs) {
+      if (session.status === 'connected' && session.sock) return true;
+      if (session.status === 'disconnected' && !hasSavedCredsOnDisk(session.shopId)) return false;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return session.status === 'connected' && Boolean(session.sock);
+  }
+
   async function sendWhatsAppInvoiceMessage(params) {
     const safeShopId = sanitizeShopId(params.shopId);
     const session = getOrCreateSession(safeShopId);
 
     if (session.status !== 'connected' || !session.sock) {
-      const err = new Error(
-        'WhatsApp is not connected for this shop. Scan QR in Shop Settings → WhatsApp.'
-      );
-      err.statusCode = 409;
-      throw err;
+      const recovered = await waitForConnectedSocket(session, 9000);
+      if (!recovered) {
+        const err = new Error(
+          'WhatsApp is not connected for this shop. Scan QR in Shop Settings → WhatsApp.'
+        );
+        err.statusCode = 409;
+        throw err;
+      }
     }
 
     const rawPhone = typeof params.phone === 'string' ? params.phone.trim() : '';
@@ -558,6 +675,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
 
   async function initExistingSessions() {
     try {
+      ensureEpochCompatibilitySync();
       if (!fs.existsSync(WA_SESSIONS_ROOT)) return;
       const entries = await fsp.readdir(WA_SESSIONS_ROOT, { withFileTypes: true });
       for (const entry of entries) {
@@ -684,6 +802,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
     for (const session of sessions.values()) {
       session.manualDisconnect = true;
       await destroySocket(session);
+      await session.credsWriteChain.catch(() => {});
     }
     if (server) {
       await new Promise((res) => server.close(() => res()));

@@ -69,6 +69,7 @@ import {
 import {
   generateCollisionFreeId,
   generateNextSequentialId,
+  getShopFirstNameCodePrefix,
   normalizeTextKey,
   validateCandidateImeis,
 } from '../utils/dedupe';
@@ -2220,7 +2221,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5 font-black text-rose-600 tracking-wider">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
-            <span>BULBUL POS</span>
+            <span>{getShopFirstNameCodePrefix(settings?.shopName, 'QUICK BILL')} POS</span>
           </div>
 
           <div className="hidden sm:flex items-center gap-3 text-slate-500 font-medium border-l border-slate-200 pl-4">

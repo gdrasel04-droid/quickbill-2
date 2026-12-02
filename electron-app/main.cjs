@@ -841,6 +841,28 @@ async function createWindow() {
   process.env.QUICKBILL_WA_PORT = String(waPort);
 
   const sessionsDir = path.join(app.getPath('userData'), 'wa-sessions');
+  try {
+    const appDataDir = app.getPath('appData');
+    const candidateDirs = [
+      path.join(appDataDir, 'Quick BILL POS', 'wa-sessions'),
+      path.join(appDataDir, 'quick-bill-pos-desktop', 'wa-sessions'),
+      path.join(appDataDir, 'Quick BILL-2', 'wa-sessions'),
+    ];
+    const hasActiveSessions =
+      fs.existsSync(sessionsDir) &&
+      fs.readdirSync(sessionsDir, { withFileTypes: true }).some((d) => d.isDirectory());
+    if (!hasActiveSessions) {
+      for (const oldDir of candidateDirs) {
+        if (oldDir !== sessionsDir && fs.existsSync(oldDir)) {
+          fs.mkdirSync(sessionsDir, { recursive: true });
+          fs.cpSync(oldDir, sessionsDir, { recursive: true, force: false });
+          break;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
   waService = createWhatsAppDesktopService(sessionsDir, waPort);
   await waService.start();
 
@@ -993,16 +1015,64 @@ ipcMain.handle('quickbill:get-printers', async () => {
       displayName: p.displayName || p.name,
       description: p.description || '',
       isDefault: Boolean(p.isDefault),
+      role: classifyElectronPrinter(p),
     }));
   } catch {
     return [];
   }
 });
 
+ipcMain.handle('quickbill:open-printer-prefs', async (_event, payload) => {
+  try {
+    const mode = String(payload?.mode || 'preferences').toLowerCase();
+    const requestedName = String(payload?.printerName || '').trim();
+
+    if (process.platform !== 'win32') {
+      return { ok: false, error: 'Printer driver preferences shortcut is available on Windows PC.' };
+    }
+
+    if (mode === 'settings' || !requestedName) {
+      await shell.openExternal('ms-settings:printers');
+      return { ok: true, mode: 'settings' };
+    }
+
+    const printers =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await mainWindow.webContents.getPrintersAsync().catch(() => [])
+        : [];
+    const reqLower = requestedName.toLowerCase();
+    const matched =
+      printers.find(
+        (p) =>
+          String(p.name || '').trim().toLowerCase() === reqLower ||
+          String(p.displayName || '').trim().toLowerCase() === reqLower
+      ) ||
+      printers.find((p) =>
+        `${p.name || ''} ${p.displayName || ''}`.toLowerCase().includes(reqLower)
+      );
+
+    if (!matched?.name) {
+      await shell.openExternal('ms-settings:printers');
+      return { ok: true, mode: 'settings-fallback' };
+    }
+
+    const flag = mode === 'properties' ? '/p' : '/e';
+    const child = spawn('rundll32.exe', ['printui.dll,PrintUIEntry', flag, '/n', matched.name], {
+      detached: true,
+      windowsHide: false,
+      stdio: 'ignore',
+    });
+    child.unref();
+    return { ok: true, mode, printerUsed: matched.name };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Unable to open Windows printer settings.' };
+  }
+});
+
 const BARCODE_PRINTER_RE =
-  /(\bzebra\b|zdesigner|\bzd\d*\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|godex|argox|\bsato\b|brother\s*ql|dymo)/i;
+  /(\bzebra\b|zdesigner|\bzd\d*\b|\bgk\d+\b|\bgt\d+\b|\bgc\d+\b|\blp\d+\b|barcode|label|\bzpl\b|\btspl\b|\btsc\b|te2\d+|ttp-?\d+|godex|argox|\bsato\b|brother\s*ql|dymo|niimbot|phomemo|munbyn\s*itpp)/i;
 const THERMAL_RECEIPT_RE =
-  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|thermal|receipt|gainscha|ga-?e200|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|sewoo|rongta|\brp\d+\b|hoin|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|citizen\s*ct)/i;
+  /(\bpos\d*\b|pos[-_\s]?80|pos[-_\s]?58|pos[-_\s]?76|thermal|receipt|bill\s*printer|counter\s*printer|slip\s*printer|gainscha|ga-?[ep]\d+|\be200\w*\b|xprinter|\bxp[-_\s]?\w+|80mm|58mm|72mm|76mm|2\s*inch|3\s*inch|epson\s*tm|\btm-[tm]\d*\b|bixolon|\bsrp[-_\s]?\d+\b|star\s*tsp|\btsp\d+\b|mc-?print|sewoo|\bslk[-_\s]?\w+|rongta|\brp\d+\w*\b|hoin|\bhop[-_\s]?\w+|zjiang|\bzj[-_\s]?\d+\b|munbyn|gprinter|\bgp[-_\s]?\d*\b|snbc|\bbtp[-_\s]?\w+|citizen\s*ct|\btvs[-_\s]?\w+|everycom|\bec[-_\s]?\d+\w*|rugtek|\bbp[-_\s]?\d+|zywell|zonerich|sprt|sunmi|seiko|sam4s|custom\s*k\d*|wincor|generic\s*\/?\s*text)/i;
 const VIRTUAL_PDF_RE =
   /(microsoft\s+print\s+to\s+pdf|onenote|fax|xps\s+document\s+writer|adobe\s+pdf|foxit\s+pdf|cutepdf|pdfcreator|send\s+to\s+onenote)/i;
 
@@ -1095,21 +1165,157 @@ function injectBaseHref(html, baseUrl) {
   return `<base href="${escapedBase}" />` + html;
 }
 
+async function printHtmlWindowViaWindowsGdi(printWin, deviceName, docMetrics, widthPx) {
+  if (process.platform !== 'win32' || !printWin || printWin.isDestroyed()) {
+    return { success: false, error: 'Windows GDI fallback unavailable.' };
+  }
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPngPath = path.join(os.tmpdir(), `quickbill-gdi-${stamp}.png`);
+  const tmpPs1Path = path.join(os.tmpdir(), `quickbill-gdi-${stamp}.ps1`);
+
+  try {
+    const captureHeight = Math.min(3400, Math.max(220, Math.ceil(Number(docMetrics?.scrollHeight) || 600) + 12));
+    try {
+      printWin.setContentSize(widthPx, captureHeight);
+    } catch {
+      printWin.setSize(widthPx, captureHeight);
+    }
+    await new Promise((r) => setTimeout(r, 90));
+
+    const nativeImage = await printWin.webContents.capturePage({
+      x: 0,
+      y: 0,
+      width: widthPx,
+      height: captureHeight,
+    });
+    const pngBuffer = nativeImage.toPNG();
+    if (!pngBuffer || pngBuffer.length < 256) {
+      return { success: false, error: 'Captured receipt image was empty.' };
+    }
+    fs.writeFileSync(tmpPngPath, pngBuffer);
+
+    const psLines = [
+      'Add-Type -AssemblyName System.Drawing',
+      '$printerName = $env:QB_PRINTER_NAME',
+      '$pngPath = $env:QB_PNG_PATH',
+      'if (-not (Test-Path -LiteralPath $pngPath)) { throw "Image missing" }',
+      '$bmp = [System.Drawing.Image]::FromFile($pngPath)',
+      '$pd = New-Object System.Drawing.Printing.PrintDocument',
+      'try {',
+      '  $pd.PrinterSettings.PrinterName = $printerName',
+      '  if (-not $pd.PrinterSettings.IsValid) { throw "Invalid printer" }',
+      '  $pd.PrintController = New-Object System.Drawing.Printing.StandardPrintController',
+      '  $script:currentY = 0',
+      '  $pd.add_PrintPage({',
+      '    param($sender, $e)',
+      '    $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic',
+      '    $e.Graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality',
+      '    $area = $e.PageSettings.PrintableArea',
+      '    $targetW = [double]([Math]::Max(150, $area.Width))',
+      '    $targetH = [double]([Math]::Max(150, $area.Height))',
+      '    $scale = $targetW / [double]$bmp.Width',
+      '    $srcSliceH = [int][Math]::Max(50, [Math]::Ceiling($targetH / $scale))',
+      '    $remainSrcH = [int]($bmp.Height - $script:currentY)',
+      '    $takeSrcH = [int][Math]::Min($srcSliceH, $remainSrcH)',
+      '    $destH = [single]([double]$takeSrcH * $scale)',
+      '    $destRect = New-Object System.Drawing.RectangleF(0, 0, [single]$targetW, $destH)',
+      '    $srcRect = New-Object System.Drawing.RectangleF(0, [single]$script:currentY, [single]$bmp.Width, [single]$takeSrcH)',
+      '    $e.Graphics.DrawImage($bmp, $destRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)',
+      '    $script:currentY = $script:currentY + $takeSrcH',
+      '    $e.HasMorePages = ($script:currentY -lt $bmp.Height)',
+      '  })',
+      '  $pd.Print()',
+      '} finally {',
+      '  if ($pd) { $pd.Dispose() }',
+      '  if ($bmp) { $bmp.Dispose() }',
+      '}',
+      '',
+    ];
+    fs.writeFileSync(tmpPs1Path, psLines.join('\r\n'), 'utf8');
+
+    const psResult = await new Promise((resolve) => {
+      let settled = false;
+      const proc = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1Path],
+        {
+          windowsHide: true,
+          env: {
+            ...process.env,
+            QB_PRINTER_NAME: deviceName,
+            QB_PNG_PATH: tmpPngPath,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
+      let stderr = '';
+      proc.stderr?.on('data', (chunk) => {
+        stderr += String(chunk || '');
+      });
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          proc.kill();
+        } catch {
+          // ignore
+        }
+        resolve({ success: false, error: 'Windows GDI silent print timed out.' });
+      }, 12000);
+      proc.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ success: false, error: err?.message || 'PowerShell GDI print failed.' });
+      });
+      proc.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve({ success: true, printerUsed: deviceName, strategy: 'windows-gdi-fallback' });
+        } else {
+          resolve({
+            success: false,
+            error: stderr.trim() || `Windows GDI print exited with code ${code}.`,
+          });
+        }
+      });
+    });
+
+    return psResult;
+  } catch (err) {
+    return { success: false, error: err?.message || 'Windows GDI fallback failed.' };
+  } finally {
+    try {
+      if (fs.existsSync(tmpPngPath)) fs.unlinkSync(tmpPngPath);
+    } catch {
+      // ignore
+    }
+    try {
+      if (fs.existsSync(tmpPs1Path)) fs.unlinkSync(tmpPs1Path);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
   if (!payload || typeof payload.html !== 'string') {
     return { success: false, error: 'Missing print HTML payload.' };
   }
 
   const isA4 = payload.paperWidth === 'a4';
+  const is58 = payload.paperWidth === '58mm';
   const isBarcodeRole =
     payload.printerRole === 'barcode' || payload.paperWidth === 'barcode';
+  const printableWidthMm = is58 ? 48 : 72;
+  const nominalWidthMm = is58 ? 58 : 80;
   const winWidthPx = isA4
     ? 794
-    : payload.paperWidth === '58mm'
-    ? 220
     : isBarcodeRole
     ? Math.max(180, Math.round(((Number(payload.printWidthMm) || 38) * 96) / 25.4))
-    : 302;
+    : Math.round((printableWidthMm * 96) / 25.4);
   let targetBounds = { x: 0, y: 0 };
   try {
     targetBounds = screen.getPrimaryDisplay().bounds || { x: 0, y: 0 };
@@ -1209,14 +1415,14 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
             const h = Math.max(
               document.body ? document.body.scrollHeight : 0,
               document.documentElement ? document.documentElement.scrollHeight : 0,
-              320
+              260
             );
-              setTimeout(() => res({ scrollHeight: h }), 20);
+            setTimeout(() => res({ scrollHeight: h }), 20);
           };
           const imgs = Array.from(document.images || []);
           const pending = imgs.filter((i) => !i.complete);
           if (pending.length === 0) return finish();
-          const t = setTimeout(finish, 450);
+          const t = setTimeout(finish, 500);
           Promise.all(pending.map((i) => new Promise((r) => {
             i.addEventListener('load', r, { once: true });
             i.addEventListener('error', r, { once: true });
@@ -1246,11 +1452,6 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
       margins: { marginType: 'none' },
       deviceName,
     };
-    const driverDefaultOptions = {
-      silent: true,
-      printBackground: true,
-      deviceName,
-    };
 
     const preferredOptions = { ...baseOptions };
     if (
@@ -1266,7 +1467,7 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
       preferredOptions.pageSize = 'A4';
     }
 
-    const runPrintAttempt = (opts, timeoutMs) =>
+    const runPrintAttempt = (opts, timeoutMs, strategyName) =>
       new Promise((resolve) => {
         if (printWin.isDestroyed()) {
           resolve({ success: false, error: 'Print window was closed.' });
@@ -1279,6 +1480,7 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
           resolve({
             success: false,
             timedOut: true,
+            strategy: strategyName,
             error: `Printer "${deviceName}" did not respond (${Math.round(timeoutMs / 1000)}s). Check USB/Power or Windows Print Queue.`,
           });
         }, timeoutMs);
@@ -1291,6 +1493,7 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
             resolve({
               success: Boolean(success),
               printerUsed: deviceName,
+              strategy: strategyName,
               error: failureReason || undefined,
             });
           });
@@ -1300,42 +1503,136 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
             clearTimeout(timer);
             resolve({
               success: false,
+              strategy: strategyName,
               error: invokeErr?.message || 'Silent print invocation failed.',
             });
           }
         }
       });
 
-    const primaryTimeoutMs = isBarcodeRole ? 7500 : 6500;
-
-    let result = await runPrintAttempt(preferredOptions, primaryTimeoutMs);
-
-    if (!result.success && isBarcodeRole && preferredOptions.pageSize) {
-      result = await runPrintAttempt(baseOptions, 6500);
-    } else if (!result.success && !isBarcodeRole && !result.timedOut) {
-      // Many Windows POS80 / Gainscha / Xprinter GDI drivers reject marginType:'none' or require explicit roll microns.
-      if (!isA4) {
-        const rollWidthMm = payload.paperWidth === '58mm' ? 58 : 80;
-        const measuredHeightMicrons = Math.max(
-          80000,
-          Math.min(
-            2000000,
-            Math.round(((Number(docMetrics?.scrollHeight) || 600) * 25400) / 96) + 12000
-          )
+    const setElectronPageCss = async (pageRule) => {
+      if (printWin.isDestroyed()) return;
+      try {
+        await printWin.webContents.executeJavaScript(
+          `(() => {
+            let el = document.getElementById('qb-electron-page-override');
+            if (!el) {
+              el = document.createElement('style');
+              el.id = 'qb-electron-page-override';
+              (document.head || document.documentElement).appendChild(el);
+            }
+            el.textContent = ${JSON.stringify(pageRule)};
+          })()`,
+          true
         );
+      } catch {
+        // ignore CSS injection errors
+      }
+    };
+
+    let result = { success: false, error: 'Print did not run.' };
+
+    if (isBarcodeRole) {
+      result = await runPrintAttempt(preferredOptions, 7500, 'barcode-preferred');
+      if (!result.success && preferredOptions.pageSize) {
+        result = await runPrintAttempt(baseOptions, 6500, 'barcode-no-pagesize');
+      }
+    } else if (isA4) {
+      result = await runPrintAttempt(preferredOptions, 7000, 'a4-preferred');
+      if (!result.success && !result.timedOut) {
+        result = await runPrintAttempt(
+          { silent: true, printBackground: true, deviceName, pageSize: 'A4' },
+          5500,
+          'a4-driver-margins'
+        );
+      }
+    } else {
+      // Universal Thermal Receipt Silent Print Pipeline (POS80, Gainscha, Xprinter, Epson, Rongta, 58mm, etc.)
+      const measuredHeightMm = Math.max(
+        55,
+        Math.min(2000, Math.ceil(((Number(docMetrics?.scrollHeight) || 500) * 25.4) / 96) + 8)
+      );
+      const measuredHeightMicrons = measuredHeightMm * 1000;
+
+      // 1. Exact printable roll width (72mm/48mm) + exact measured height (matches valid @page CSS -> crisp auto-cut)
+      await setElectronPageCss(`@page { size: ${printableWidthMm}mm ${measuredHeightMm}mm; margin: 0mm !important; }`);
+      result = await runPrintAttempt(
+        {
+          silent: true,
+          printBackground: true,
+          deviceName,
+          margins: { marginType: 'none' },
+          pageSize: {
+            width: printableWidthMm * 1000,
+            height: measuredHeightMicrons,
+          },
+        },
+        4500,
+        'thermal-printable-mm'
+      );
+
+      // 2. Printer's native DevMode paper size + zero margins (Electron 35 usePrinterDefaultPageSize + valid @page)
+      if (!result.success && !result.timedOut) {
+        await setElectronPageCss(`@page { size: auto; margin: 0mm !important; }`);
         result = await runPrintAttempt(
           {
-            ...driverDefaultOptions,
+            silent: true,
+            printBackground: true,
+            deviceName,
+            usePrinterDefaultPageSize: true,
+            margins: { marginType: 'none' },
+          },
+          4500,
+          'thermal-driver-default-nomargin'
+        );
+      }
+
+      // 3. Pure Windows driver paper & hardware margins (same settings Windows/Chrome dialog uses)
+      if (!result.success && !result.timedOut) {
+        await setElectronPageCss(`@page { size: auto; margin: 0mm !important; }`);
+        result = await runPrintAttempt(
+          {
+            silent: true,
+            printBackground: true,
+            deviceName,
+            usePrinterDefaultPageSize: true,
+          },
+          4500,
+          'thermal-driver-default-pure'
+        );
+      }
+
+      // 4. Nominal roll width (80mm / 58mm) with driver margins (for Epson/Star/Rongta 80mm DevModes)
+      if (!result.success && !result.timedOut) {
+        await setElectronPageCss(`@page { size: ${nominalWidthMm}mm ${measuredHeightMm}mm; margin: 0mm !important; }`);
+        result = await runPrintAttempt(
+          {
+            silent: true,
+            printBackground: true,
+            deviceName,
             pageSize: {
-              width: rollWidthMm * 1000,
+              width: nominalWidthMm * 1000,
               height: measuredHeightMicrons,
             },
           },
-          4500
+          4500,
+          'thermal-nominal-mm'
         );
       }
-      if (!result.success && !result.timedOut) {
-        result = await runPrintAttempt(driverDefaultOptions, 4000);
+
+      // 5. Universal Windows GDI Bitmap Fallback (.NET PrintDocument) if all Chromium print attempts reject the driver
+      if (!result.success && process.platform === 'win32') {
+        const gdiRes = await printHtmlWindowViaWindowsGdi(
+          printWin,
+          deviceName,
+          docMetrics,
+          winWidthPx
+        );
+        if (gdiRes.success) {
+          result = gdiRes;
+        } else if (!result.error && gdiRes.error) {
+          result.error = gdiRes.error;
+        }
       }
     }
 
@@ -1344,6 +1641,7 @@ ipcMain.handle('quickbill:silent-print', async (_event, payload) => {
       success: Boolean(result.success),
       timedOut: Boolean(result.timedOut),
       printerUsed: deviceName,
+      strategy: result.strategy,
       error: result.error,
     };
   } catch (err) {

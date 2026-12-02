@@ -19,6 +19,7 @@ import { InventoryItem, ShopSettings } from '../types';
 import { formatCurrency } from '../utils/helpers';
 import { BarcodeStickerModal, BarcodeStickerItem } from './BarcodeStickerModal';
 import { Language } from '../utils/i18n';
+import { getShopFirstNameCodePrefix } from '../utils/dedupe';
 
 interface BarcodeGeneratorModalProps {
   isOpen: boolean;
@@ -40,7 +41,7 @@ export const BarcodeGeneratorModal: React.FC<BarcodeGeneratorModalProps> = ({
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [inventorySearch, setInventorySearch] = useState<string>('');
   const [customCode, setCustomCode] = useState<string>('');
-  const [customLabel, setCustomLabel] = useState<string>('Bulbul Phones & Electronics');
+  const [customLabel, setCustomLabel] = useState<string>(() => settings?.shopName || 'Quick BILL POS');
   const [customPrice, setCustomPrice] = useState<string>('');
   const [barcodeFormat, setBarcodeFormat] = useState<'CODE128' | 'EAN13'>('CODE128');
   const [showText, setShowText] = useState<boolean>(true);
@@ -58,7 +59,7 @@ export const BarcodeGeneratorModal: React.FC<BarcodeGeneratorModalProps> = ({
 
   const handleGenerateRandom = () => {
     if (customCode.trim()) return;
-    // Generate standard EAN13 or 12-digit unique store code starting with BBP
+    // Generate standard 12-digit unique store barcode
     const randomDigits = Math.floor(100000000000 + Math.random() * 900000000000).toString();
     setCustomCode(randomDigits);
   };
@@ -296,7 +297,7 @@ export const BarcodeGeneratorModal: React.FC<BarcodeGeneratorModalProps> = ({
                       type="text"
                       value={customCode}
                       onChange={(e) => setCustomCode(e.target.value)}
-                      placeholder="e.g. 890123456789 or BBP-1002"
+                      placeholder={`e.g. 890123456789 or ${getShopFirstNameCodePrefix(settings?.shopName)}-1002`}
                       className="w-full text-xs font-mono font-bold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
                     />
                     <button

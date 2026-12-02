@@ -26,6 +26,7 @@ import JsBarcode from 'jsbarcode';
 import { InventoryItem, PurchaseRecord, ShopSettings } from '../types';
 import { formatCurrency, sanitizeItemWarranty } from '../utils/helpers';
 import { Language } from '../utils/i18n';
+import { getShopFirstNameCodePrefix } from '../utils/dedupe';
 import { getSilentPrintBridgeInfo, printBarcodeHtmlSmart } from '../utils/silentPrintBridge';
 import { isDesktopApp } from '../utils/thermalReceiptPrinter';
 
@@ -74,7 +75,9 @@ export const BarcodeGeneratorPage: React.FC<BarcodeGeneratorPageProps> = ({
   // Single Item State
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [productSearch, setProductSearch] = useState<string>('');
-  const [customCode, setCustomCode] = useState<string>('BBP846001290');
+  const [customCode, setCustomCode] = useState<string>(
+    () => `${getShopFirstNameCodePrefix(settings?.shopName)}846001290`
+  );
   const [customTitle, setCustomTitle] = useState<string>('Wireless Earbuds Pro');
   const [customBrand, setCustomBrand] = useState<string>('Anker');
   const [customPrice, setCustomPrice] = useState<string>('12.500');
@@ -174,7 +177,9 @@ export const BarcodeGeneratorPage: React.FC<BarcodeGeneratorPageProps> = ({
   // Generate random 12-digit store barcode (only once when empty so existing barcodes cannot be overwritten accidentally)
   const handleGenerateRandomCode = () => {
     if (customCode.trim()) return;
-    const randomDigits = 'BBP' + Math.floor(100000000 + Math.random() * 900000000).toString();
+    const randomDigits =
+      getShopFirstNameCodePrefix(settings?.shopName) +
+      Math.floor(100000000 + Math.random() * 900000000).toString();
     setCustomCode(randomDigits);
     setNotification(language === 'bn' ? '✓ নতুন বারকোড তৈরি হয়েছে: ' + randomDigits : '✓ New barcode generated: ' + randomDigits);
     setTimeout(() => setNotification(null), 3000);

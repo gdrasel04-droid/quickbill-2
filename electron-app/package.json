@@ -1,6 +1,6 @@
 {
   "name": "quick-bill-pos-desktop",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "private": true,
   "description": "Quick BILL-2 PC Electron Desktop Shell with Silent Thermal Print & 1-Way WhatsApp Engine",
   "main": "main.cjs",

@@ -62,6 +62,8 @@ import {
   ELECTRON_MAIN_PRELOAD_SNIPPET,
   getAvailableElectronPrinters,
   getSilentPrintBridgeInfo,
+  openWindowsPrinterPreferences,
+  runSilentTestPrintReceipt,
 } from '../utils/silentPrintBridge';
 import {
   autoDetectBarcodePrinter,
@@ -129,11 +131,11 @@ function buildSettingsFormState(settings: ShopSettings, language: Language): Sho
     whatsappBackendUrl: settings.whatsappBackendUrl ?? '',
     enableCardFee: settings.enableCardFee ?? false,
     cardFeePercent: typeof settings.cardFeePercent === 'number' && !isNaN(settings.cardFeePercent) ? settings.cardFeePercent : 0,
-    thermalTextDarkness: typeof settings.thermalTextDarkness === 'number' ? settings.thermalTextDarkness : 120,
-    thermalLogoDarkness: typeof settings.thermalLogoDarkness === 'number' ? settings.thermalLogoDarkness : 125,
+    thermalTextDarkness: typeof settings.thermalTextDarkness === 'number' ? settings.thermalTextDarkness : 135,
+    thermalLogoDarkness: typeof settings.thermalLogoDarkness === 'number' ? settings.thermalLogoDarkness : 130,
     thermalLogoMonochrome: settings.thermalLogoMonochrome !== false,
     thermalLogoInvert: settings.thermalLogoInvert === true,
-    thermalQrDarkness: typeof settings.thermalQrDarkness === 'number' ? settings.thermalQrDarkness : 145,
+    thermalQrDarkness: typeof settings.thermalQrDarkness === 'number' ? settings.thermalQrDarkness : 165,
   };
 }
 
@@ -181,6 +183,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
   const [electronSnippetCopied, setElectronSnippetCopied] = useState(false);
   const [showCustomWaBackend, setShowCustomWaBackend] = useState(false);
   const [detectedPrinters, setDetectedPrinters] = useState<DetectedPrinterInfo[]>([]);
+  const [testPrintBusy, setTestPrintBusy] = useState(false);
+  const [printerSetupNotice, setPrinterSetupNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const effectiveShopIdRef = useRef<string>(effectiveShopId);
   const silentBridgeInfo = getSilentPrintBridgeInfo();
   const effectiveWaBackend = resolveEffectiveWhatsAppBackendInfo(formData.whatsappBackendUrl);
@@ -277,6 +284,122 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
       setTimeout(() => setElectronSnippetCopied(false), 2500);
     } catch {
       setElectronSnippetCopied(false);
+    }
+  };
+
+  const handleQuickPrinterSetup = async (preset: '3inch' | '2inch' | 'barcode' | 'a4') => {
+    setPrinterSetupNotice(null);
+    let latestList = detectedPrinters;
+    if (silentBridgeInfo.hasSilentBridge) {
+      const fresh = await getAvailableElectronPrinters();
+      if (fresh.length > 0) {
+        latestList = fresh;
+        setDetectedPrinters(fresh);
+      }
+    }
+
+    const autoReceipt = autoDetectReceiptPrinter(latestList);
+    const autoBarcode = autoDetectBarcodePrinter(latestList);
+
+    if (preset === '3inch' || preset === '2inch') {
+      const targetFormat = preset === '2inch' ? 'thermal-58' : 'thermal-80';
+      const boundName = autoReceipt?.name || formData.silentPrinterName || '';
+      setFormData((prev) => ({
+        ...prev,
+        ctrlPPrintFormat: targetFormat,
+        thermalFitMode: 'fit-paper',
+        silentPrintEnabled: true,
+        silentPrinterName: boundName || prev.silentPrinterName,
+      }));
+      setPreviewTab('thermal');
+      setPrinterSetupNotice({
+        type: 'success',
+        message: boundName
+          ? isBn
+            ? `✓ ${preset === '2inch' ? '২ ইঞ্চি (58mm)' : '৩ ইঞ্চি (80mm)'} প্রিন্টার সেটআপ সম্পন্ন • "${boundName}" যুক্ত হয়েছে — এখন Save দিয়ে Test Print করুন।`
+            : `✓ ${preset === '2inch' ? '2-Inch (58mm)' : '3-Inch (80mm)'} Quick Setup ready • Linked to "${boundName}". Click Save or Test Silent Print.`
+          : isBn
+          ? `✓ ${preset === '2inch' ? '২ ইঞ্চি (58mm)' : '৩ ইঞ্চি (80mm)'} প্রোফাইল সেট হয়েছে। নিচ থেকে আপনার থার্মাল প্রিন্টার বেছে Save করুন।`
+          : `✓ ${preset === '2inch' ? '2-Inch (58mm)' : '3-Inch (80mm)'} profile applied. Select or verify your thermal printer below and Save.`,
+      });
+      return;
+    }
+
+    if (preset === 'barcode') {
+      const boundBarcode = autoBarcode?.name || formData.barcodePrinterName || '';
+      setFormData((prev) => ({
+        ...prev,
+        silentPrintEnabled: true,
+        barcodePrinterName: boundBarcode || prev.barcodePrinterName,
+      }));
+      setPrinterSetupNotice({
+        type: boundBarcode ? 'success' : 'error',
+        message: boundBarcode
+          ? isBn
+            ? `✓ বারকোড লেবেল প্রিন্টার "${boundBarcode}" অটো-সিলেক্ট হয়েছে — Save করুন।`
+            : `✓ Barcode label printer "${boundBarcode}" linked automatically — click Save.`
+          : isBn
+          ? 'Windows-এ Zebra / ZDesigner / TSC বারকোড প্রিন্টার পাওয়া যায়নি (USB/পাওয়ার চেক করুন)।'
+          : 'No Zebra / ZDesigner / TSC barcode printer found on Windows yet (check USB & power).',
+      });
+      return;
+    }
+
+    setFormData((prev) => ({
+      ...prev,
+      ctrlPPrintFormat: 'a4',
+    }));
+    setPreviewTab('a4');
+    setPrinterSetupNotice({
+      type: 'success',
+      message: isBn
+        ? '✓ রেগুলার A4 প্রিন্টার মোড চালু হয়েছে — Save করুন।'
+        : '✓ Regular A4 Printer mode selected — click Save Settings.',
+    });
+  };
+
+  const handleRunSilentTestPrint = async () => {
+    setTestPrintBusy(true);
+    setPrinterSetupNotice(null);
+    try {
+      const res = await runSilentTestPrintReceipt(formData);
+      if (res.printed) {
+        setPrinterSetupNotice({
+          type: 'success',
+          message: isBn
+            ? `✓ সাইলেন্ট টেস্ট প্রিন্ট সফল হয়েছে! প্রিন্টার: ${res.printerUsed || 'Auto-Detect'}${res.strategy ? ` (${res.strategy})` : ''}`
+            : `✓ Silent Test Print sent cleanly to "${res.printerUsed || 'Auto-Detect'}"${res.strategy ? ` via ${res.strategy}` : ''}.`,
+        });
+      } else {
+        setPrinterSetupNotice({
+          type: 'error',
+          message:
+            res.error ||
+            (isBn
+              ? 'সাইলেন্ট টেস্ট প্রিন্ট করা যায়নি — প্রিন্টার অনলাইন ও সিলেক্ট করা আছে কি না দেখুন।'
+              : 'Silent test print failed — check printer USB/power and Windows Preferences.'),
+        });
+      }
+    } finally {
+      setTestPrintBusy(false);
+    }
+  };
+
+  const handleOpenWinPrinterPrefs = async (mode: 'preferences' | 'settings') => {
+    const targetName =
+      (formData.silentPrinterName || '').trim() ||
+      autoDetectReceiptPrinter(detectedPrinters)?.name ||
+      '';
+    const res = await openWindowsPrinterPreferences(targetName, mode);
+    if (!res.ok) {
+      setPrinterSetupNotice({
+        type: 'error',
+        message:
+          res.error ||
+          (isBn
+            ? 'শুধুমাত্র PC Desktop অ্যাপ (v1.0.2+) থেকে Windows Printer Preferences খোলা যায়।'
+            : 'Open Quick BILL PC Desktop App (v1.0.2+) to launch Windows Printer Preferences.'),
+      });
     }
   };
 
@@ -446,11 +569,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
       cardFeePercent: formData.enableCardFee
         ? Math.max(0, Math.min(50, +(Number(formData.cardFeePercent) || 0).toFixed(4)))
         : Math.max(0, Math.min(50, +(Number(formData.cardFeePercent) || 0).toFixed(4))),
-      thermalTextDarkness: Math.max(70, Math.min(220, Math.round(Number(formData.thermalTextDarkness) || 120))),
-      thermalLogoDarkness: Math.max(50, Math.min(250, Math.round(Number(formData.thermalLogoDarkness) || 125))),
+      thermalTextDarkness: Math.max(70, Math.min(220, Math.round(Number(formData.thermalTextDarkness) || 135))),
+      thermalLogoDarkness: Math.max(50, Math.min(250, Math.round(Number(formData.thermalLogoDarkness) || 130))),
       thermalLogoMonochrome: formData.thermalLogoMonochrome !== false,
       thermalLogoInvert: formData.thermalLogoInvert === true,
-      thermalQrDarkness: Math.max(70, Math.min(250, Math.round(Number(formData.thermalQrDarkness) || 145))),
+      thermalQrDarkness: Math.max(70, Math.min(250, Math.round(Number(formData.thermalQrDarkness) || 165))),
       updatedAt: new Date().toISOString(),
     };
 
@@ -2354,6 +2477,171 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {/* Quick BILL Universal Printer Setup (2-Inch, 3-Inch, Barcode, Regular A4 + Live Test) */}
+                    <div className="pt-3 border-t border-indigo-200/80 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] font-black text-indigo-950 block">
+                            {isBn
+                              ? 'Quick BILL প্রিন্টার সেটআপ (সব দোকানের প্রিন্টার অটো-সেটআপ)'
+                              : 'Quick BILL Printer Setup (Universal 2-Inch / 3-Inch / Barcode)'}
+                          </span>
+                          <span className="text-[10.5px] text-slate-600">
+                            {isBn
+                              ? '১ ক্লিকে পেপার সাইজ, সাইলেন্ট প্রিন্ট ও প্রিন্টার অটো-ডিটেক্ট সেট করে সরাসরি টেস্ট প্রিন্ট করুন।'
+                              : 'One-click setup for any POS80, Gainscha, Xprinter, Epson, Rongta, Zebra or A4 printer.'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickPrinterSetup('3inch')}
+                          className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            (formData.ctrlPPrintFormat || 'thermal-80') === 'thermal-80'
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-indigo-50/70 hover:bg-indigo-100 text-indigo-950 border-indigo-200'
+                          }`}
+                        >
+                          <div className="text-[11px] font-bold whitespace-nowrap">
+                            3 Inch (80mm) Setup
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              (formData.ctrlPPrintFormat || 'thermal-80') === 'thermal-80'
+                                ? 'text-indigo-100'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            POS80 / Gainscha / Xprinter
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickPrinterSetup('2inch')}
+                          className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            formData.ctrlPPrintFormat === 'thermal-58'
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-indigo-50/70 hover:bg-indigo-100 text-indigo-950 border-indigo-200'
+                          }`}
+                        >
+                          <div className="text-[11px] font-bold whitespace-nowrap">
+                            2 Inch (58mm) Setup
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              formData.ctrlPPrintFormat === 'thermal-58'
+                                ? 'text-indigo-100'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            POS58 / Mini / Bluetooth
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickPrinterSetup('barcode')}
+                          className="px-3 py-2 rounded-lg border text-left bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-300 transition-colors cursor-pointer"
+                        >
+                          <div className="text-[11px] font-bold whitespace-nowrap">
+                            Barcode Label Setup
+                          </div>
+                          <div className="text-[10px] text-slate-600">
+                            Zebra ZD220 / TSC / ZPL
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleQuickPrinterSetup('a4')}
+                          className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            formData.ctrlPPrintFormat === 'a4'
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-300'
+                          }`}
+                        >
+                          <div className="text-[11px] font-bold whitespace-nowrap">
+                            Regular A4 Setup
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              formData.ctrlPPrintFormat === 'a4'
+                                ? 'text-indigo-100'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            Laser / Inkjet A4 Invoice
+                          </div>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={testPrintBusy}
+                          onClick={() => void handleRunSilentTestPrint()}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>
+                            {testPrintBusy
+                              ? isBn
+                                ? 'টেস্ট প্রিন্ট হচ্ছে...'
+                                : 'Printing Test...'
+                              : isBn
+                              ? 'সাইলেন্ট টেস্ট প্রিন্ট করুন'
+                              : 'Test Silent Receipt Print'}
+                          </span>
+                        </button>
+
+                        {silentBridgeInfo.hasSilentBridge && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenWinPrinterPrefs('preferences')}
+                              className="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
+                              <span>
+                                {isBn ? 'Windows ড্রাইভার সেটিংস' : 'Windows Printing Preferences'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenWinPrinterPrefs('settings')}
+                              className="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <Laptop className="w-3.5 h-3.5 text-slate-700" />
+                              <span>
+                                {isBn ? 'সব প্রিন্টার দেখুন (Windows)' : 'Windows Printers List'}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {printerSetupNotice && (
+                        <div
+                          className={`px-3 py-2 rounded-lg border text-[11px] font-bold ${
+                            printerSetupNotice.type === 'success'
+                              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                              : 'bg-rose-50 text-rose-900 border-rose-200'
+                          }`}
+                        >
+                          {printerSetupNotice.message}
+                        </div>
+                      )}
+
+                      <p className="text-[10.5px] text-slate-600 leading-relaxed">
+                        {isBn
+                          ? 'টিপস: যেকোনো দোকানের নতুন পিসিতে প্রিন্টারের Windows ড্রাইভার ইনস্টল করে নিলে Quick BILL অটোমেটিক ধরে নেয়। ড্রাইভারের Layout-এ PaperSize ৭২x৩২৭৬ মিমি (অথবা ৮০ মিমি রোল) রাখুন এবং "Force Use Driver Selection" বন্ধ রাখুন।'
+                          : 'Note: Once any shop installs its printer Windows driver (POS80, Gainscha, Xprinter, Epson, Rongta, TVS, Zebra), Quick BILL auto-detects it automatically. In driver Preferences, choose Roll paper (72×3276mm or 80mm) and leave "Force Use Driver Selection" unchecked.'}
+                      </p>
+                    </div>
                   </div>
 
                   {isSuperAdmin && showElectronSnippet && (
@@ -2401,18 +2689,18 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       onClick={() => {
                         setFormData((prev) => ({
                           ...prev,
-                          thermalTextDarkness: 120,
-                          thermalLogoDarkness: 125,
+                          thermalTextDarkness: 135,
+                          thermalLogoDarkness: 130,
                           thermalLogoMonochrome: true,
                           thermalLogoInvert: false,
-                          thermalQrDarkness: 145,
+                          thermalQrDarkness: 165,
                         }));
                         setPreviewTab('thermal');
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      <span>{isBn ? 'ডিফল্ট রিসেট' : 'Reset Defaults'}</span>
+                      <span>{isBn ? 'স্ট্যান্ডার্ড High-Res রিসেট' : 'Reset Standard High-Res'}</span>
                     </button>
                   </div>
 
@@ -2431,17 +2719,17 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       },
                       {
                         id: 'balanced',
-                        label: isBn ? 'ব্যালেন্সড (Standard 120%)' : 'Balanced (120%)',
-                        text: 120,
-                        logo: 125,
-                        qr: 145,
+                        label: isBn ? 'হাই-রেজোলিউশন স্ট্যান্ডার্ড (Default 135%)' : 'High-Res Crisp Standard (Default)',
+                        text: 135,
+                        logo: 130,
+                        qr: 165,
                       },
                       {
                         id: 'dark',
-                        label: isBn ? 'গাঢ় কালো (Dark 155%)' : 'Deep Black (155%)',
-                        text: 155,
+                        label: isBn ? 'গাঢ় কালো (Dark 160%)' : 'Deep Black (160%)',
+                        text: 160,
                         logo: 155,
-                        qr: 175,
+                        qr: 185,
                       },
                       {
                         id: 'ultra',
@@ -2452,9 +2740,9 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       },
                     ].map((preset) => {
                       const active =
-                        (formData.thermalTextDarkness ?? 120) === preset.text &&
-                        (formData.thermalLogoDarkness ?? 125) === preset.logo &&
-                        (formData.thermalQrDarkness ?? 145) === preset.qr;
+                        (formData.thermalTextDarkness ?? 135) === preset.text &&
+                        (formData.thermalLogoDarkness ?? 130) === preset.logo &&
+                        (formData.thermalQrDarkness ?? 165) === preset.qr;
                       return (
                         <button
                           key={preset.id}
@@ -2495,7 +2783,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-xs font-black tabular-nums">
-                          {formData.thermalTextDarkness ?? 120}%
+                          {formData.thermalTextDarkness ?? 135}%
                         </span>
                       </div>
                       <div className="flex items-center gap-2.5">
@@ -2504,7 +2792,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalTextDarkness: Math.max(70, (prev.thermalTextDarkness ?? 120) - 5),
+                              thermalTextDarkness: Math.max(70, (prev.thermalTextDarkness ?? 135) - 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -2518,7 +2806,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           min={70}
                           max={220}
                           step={5}
-                          value={formData.thermalTextDarkness ?? 120}
+                          value={formData.thermalTextDarkness ?? 135}
                           onChange={(e) => {
                             setFormData((prev) => ({
                               ...prev,
@@ -2533,7 +2821,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalTextDarkness: Math.min(220, (prev.thermalTextDarkness ?? 120) + 5),
+                              thermalTextDarkness: Math.min(220, (prev.thermalTextDarkness ?? 135) + 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -2559,7 +2847,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-blue-900 text-white font-mono text-xs font-black tabular-nums">
-                          {formData.thermalLogoDarkness ?? 125}%
+                          {formData.thermalLogoDarkness ?? 130}%
                         </span>
                       </div>
 
@@ -2569,7 +2857,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalLogoDarkness: Math.max(50, (prev.thermalLogoDarkness ?? 125) - 5),
+                              thermalLogoDarkness: Math.max(50, (prev.thermalLogoDarkness ?? 130) - 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -2583,7 +2871,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           min={50}
                           max={250}
                           step={5}
-                          value={formData.thermalLogoDarkness ?? 125}
+                          value={formData.thermalLogoDarkness ?? 130}
                           onChange={(e) => {
                             setFormData((prev) => ({
                               ...prev,
@@ -2598,7 +2886,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalLogoDarkness: Math.min(250, (prev.thermalLogoDarkness ?? 125) + 5),
+                              thermalLogoDarkness: Math.min(250, (prev.thermalLogoDarkness ?? 130) + 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -2672,7 +2960,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-indigo-900 text-white font-mono text-xs font-black tabular-nums">
-                          {formData.thermalQrDarkness ?? 145}%
+                          {formData.thermalQrDarkness ?? 165}%
                         </span>
                       </div>
                       <div className="flex items-center gap-2.5">
@@ -2681,7 +2969,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalQrDarkness: Math.max(70, (prev.thermalQrDarkness ?? 145) - 5),
+                              thermalQrDarkness: Math.max(70, (prev.thermalQrDarkness ?? 165) - 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -2695,7 +2983,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           min={70}
                           max={250}
                           step={5}
-                          value={formData.thermalQrDarkness ?? 145}
+                          value={formData.thermalQrDarkness ?? 165}
                           onChange={(e) => {
                             setFormData((prev) => ({
                               ...prev,
@@ -2710,7 +2998,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           onClick={() => {
                             setFormData((prev) => ({
                               ...prev,
-                              thermalQrDarkness: Math.min(250, (prev.thermalQrDarkness ?? 145) + 5),
+                              thermalQrDarkness: Math.min(250, (prev.thermalQrDarkness ?? 165) + 5),
                             }));
                             setPreviewTab('thermal');
                           }}
@@ -3040,31 +3328,57 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
                       {waBackendStatus?.status !== 'connected' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleWaConnect(
-                              waBackendStatus?.status === 'qr_ready' ||
-                                waBackendStatus?.status === 'error' ||
-                                Boolean(waBackendError)
-                            )
-                          }
-                          disabled={waActionBusy}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${waActionBusy ? 'animate-spin' : ''}`} />
-                          <span>
-                            {waBackendStatus?.status === 'qr_ready'
-                              ? isBn
-                                ? 'নতুন QR নিন'
-                                : 'Refresh QR'
-                              : isBn
-                              ? 'QR কোড তৈরি করুন'
-                              : 'Generate WhatsApp QR'}
-                          </span>
-                        </button>
+                        <>
+                          {waBackendStatus?.hasSavedCreds ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleWaConnect(false)}
+                                disabled={waActionBusy}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 ${waActionBusy ? 'animate-spin' : ''}`} />
+                                <span>
+                                  {isBn ? 'সেভ করা সেশন চালু করুন' : 'Reconnect Saved Session'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleWaConnect(true)}
+                                disabled={waActionBusy}
+                                className="px-3 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 disabled:opacity-60 text-emerald-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>{isBn ? 'নতুন QR স্ক্যান' : 'Link New QR'}</span>
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleWaConnect(
+                                  waBackendStatus?.status === 'qr_ready' ||
+                                    waBackendStatus?.status === 'error'
+                                )
+                              }
+                              disabled={waActionBusy}
+                              className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${waActionBusy ? 'animate-spin' : ''}`} />
+                              <span>
+                                {waBackendStatus?.status === 'qr_ready'
+                                  ? isBn
+                                    ? 'নতুন QR নিন'
+                                    : 'Refresh QR'
+                                  : isBn
+                                  ? 'QR কোড তৈরি করুন'
+                                  : 'Generate WhatsApp QR'}
+                              </span>
+                            </button>
+                          )}
+                        </>
                       ) : (
                         <button
                           type="button"

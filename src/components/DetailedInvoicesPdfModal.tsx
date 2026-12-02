@@ -705,7 +705,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
     const pageW = doc.internal.pageSize.getWidth(); // 297mm
     const pageH = doc.internal.pageSize.getHeight(); // 210mm
-    const margin = 12;
+    const margin = 8;
     const contentW = pageW - margin * 2;
 
     // Preload shop logo safely
@@ -726,78 +726,78 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
       logoDataUrl = null;
     }
 
-    // 1. Top Header matching Screenshot 1
+    // 1. Top Header (compact vertical footprint, crisp readable typography)
     let headerTextX = margin;
     if (logoDataUrl) {
       try {
         doc.setDrawColor(226, 232, 240);
-        doc.roundedRect(margin, 10, 14, 14, 2.5, 2.5, 'S');
-        doc.addImage(logoDataUrl, 'PNG', margin + 0.8, 10.8, 12.4, 12.4);
-        headerTextX = margin + 17;
+        doc.roundedRect(margin, 7.5, 11.5, 11.5, 2, 2, 'S');
+        doc.addImage(logoDataUrl, 'PNG', margin + 0.6, 8.1, 10.3, 10.3);
+        headerTextX = margin + 14;
       } catch {
         headerTextX = margin;
       }
     }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13.5);
+    doc.setFontSize(12.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase(), headerTextX, 15.2);
+    doc.text(sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase(), headerTextX, 11.8);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
+    doc.setFontSize(7.8);
     doc.setTextColor(71, 85, 105);
-    doc.text('Retail POS Sales & Invoices Accounting Ledger', headerTextX, 19.6);
+    doc.text('Retail POS Sales & Invoices Accounting Ledger', headerTextX, 15.8);
 
     const countryLabels = getShopCountryLabels(settings);
     const addrParts: string[] = [];
     if (settings.address) addrParts.push(sanitizePdfText(settings.address));
     if (settings.phone) addrParts.push(`Tel: ${sanitizePdfText(settings.phone)}`);
     if (settings.email) addrParts.push(sanitizePdfText(settings.email));
-    doc.setFontSize(7.5);
-    doc.text(addrParts.join(' · ') || countryLabels.defaultAddress, margin, 27.5, { maxWidth: 185 });
+    doc.setFontSize(7.3);
+    doc.text(addrParts.join(' · ') || countryLabels.defaultAddress, margin, 21.8, { maxWidth: 205 });
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(7.6);
     doc.setTextColor(30, 41, 59);
     const regLine = `${countryLabels.regShort}: ${sanitizePdfText(settings.crNumber || (countryLabels.isBD ? 'N/A' : '40977-09'))}   •   ${countryLabels.taxShort}: ${sanitizePdfText(
       settings.vatAccountNumber || 'N/A'
     )}`;
-    doc.text(regLine, margin, 32.5);
+    doc.text(regLine, margin, 25.8);
 
     // Right badge + meta
-    const badgeW = 66;
+    const badgeW = 62;
     const badgeX = pageW - margin - badgeW;
     doc.setFillColor(15, 23, 42);
-    doc.roundedRect(badgeX, 10, badgeW, 7.5, 1.5, 1.5, 'F');
+    doc.roundedRect(badgeX, 7.5, badgeW, 6.4, 1.5, 1.5, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.text('SALES INVOICES REPORT', badgeX + badgeW / 2, 14.9, { align: 'center' });
+    doc.setFontSize(8.2);
+    doc.text('SALES INVOICES REPORT', badgeX + badgeW / 2, 11.8, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.3);
     doc.setTextColor(71, 85, 105);
-    doc.text(`Doc Ref: ${docRef}`, pageW - margin, 22, { align: 'right' });
-    doc.text(`Generated: ${sanitizePdfText(formatDateTime(new Date().toISOString()))}`, pageW - margin, 26.2, {
+    doc.text(`Doc Ref: ${docRef}`, pageW - margin, 17.2, { align: 'right' });
+    doc.text(`Generated: ${sanitizePdfText(formatDateTime(new Date().toISOString()))}`, pageW - margin, 21.0, {
       align: 'right',
     });
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(29, 78, 216);
-    doc.text(`Period: ${sanitizePdfText(periodLabel)}`, pageW - margin, 31.2, { align: 'right' });
+    doc.text(`Period: ${sanitizePdfText(periodLabel)}`, pageW - margin, 25.2, { align: 'right' });
 
     // Divider line
     doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(0.5);
-    doc.line(margin, 35.5, pageW - margin, 35.5);
+    doc.setLineWidth(0.45);
+    doc.line(margin, 28.0, pageW - margin, 28.0);
 
     // 2. KPI Summary Box
-    const kpiBoxY = 39;
-    const kpiBoxH = 21;
+    const kpiBoxY = 30.0;
+    const kpiBoxH = 15.2;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.3);
-    doc.roundedRect(margin, kpiBoxY, contentW, kpiBoxH, 2.5, 2.5, 'FD');
+    doc.roundedRect(margin, kpiBoxY, contentW, kpiBoxH, 2.2, 2.2, 'FD');
 
     const kpiCards: Array<{
       title: string;
@@ -856,22 +856,22 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
     kpiCards.forEach((card, i) => {
       const cx = margin + colW * i + colW / 2;
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(100, 116, 139);
-      doc.text(card.title, cx, kpiBoxY + 5.5, { align: 'center' });
+      doc.text(card.title, cx, kpiBoxY + 4.3, { align: 'center' });
 
-      doc.setFontSize(10.5);
+      doc.setFontSize(10.0);
       doc.setTextColor(...(card.valColor || [15, 23, 42]));
-      doc.text(card.value, cx, kpiBoxY + 12.2, { align: 'center' });
+      doc.text(card.value, cx, kpiBoxY + 9.6, { align: 'center' });
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
-      doc.text(card.sub, cx, kpiBoxY + 17.5, { align: 'center' });
+      doc.text(card.sub, cx, kpiBoxY + 13.5, { align: 'center' });
     });
 
-    // 3. Per-Invoice Detailed Ledger Blocks
-    let cursorY = kpiBoxY + kpiBoxH + 5;
+    // 3. Per-Invoice Detailed Ledger Blocks (sized cleanly to fit ~6-7 standard invoices on Page 1 with crisp readable fonts)
+    let cursorY = kpiBoxY + kpiBoxH + 2.8;
     const cols = visibleTableColumns;
     const totalColSpan = 1 + Math.max(1, cols.length);
 
@@ -887,9 +887,9 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
       });
     } else {
       for (const entry of enrichedInvoices) {
-        if (cursorY > pageH - 36) {
+        if (cursorY > pageH - 27) {
           doc.addPage();
-          cursorY = 14;
+          cursorY = 8.5;
         }
 
         const headerText = sanitizePdfText(buildInvoiceHeaderLine(entry));
@@ -945,8 +945,8 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                 fillColor: [241, 245, 249],
                 textColor: [15, 23, 42],
                 fontStyle: 'bold',
-                fontSize: 7.4,
-                cellPadding: { top: 2.2, bottom: 2.2, left: 2.5, right: 2.5 },
+                fontSize: 7.2,
+                cellPadding: { top: 1.05, bottom: 1.05, left: 1.8, right: 1.8 },
                 halign: 'left',
               },
             },
@@ -959,7 +959,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
               textColor: [71, 85, 105],
               fontStyle: 'bold',
               fontSize: 6.4,
-              cellPadding: { top: 1.8, bottom: 1.8, left: 1.6, right: 1.6 },
+              cellPadding: { top: 0.85, bottom: 0.85, left: 1.2, right: 1.2 },
             },
           })),
         ];
@@ -974,8 +974,8 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                     fillColor: [248, 250, 252],
                     textColor: [15, 23, 42],
                     fontStyle: 'bold',
-                    fontSize: 7.2,
-                    cellPadding: { top: 2.1, bottom: 2.1, left: 2.5, right: 2.5 },
+                    fontSize: 7.0,
+                    cellPadding: { top: 0.95, bottom: 0.95, left: 1.8, right: 1.8 },
                     halign: 'left',
                   },
                 },
@@ -985,14 +985,14 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
 
         autoTable(doc, {
           startY: cursorY,
-          margin: { left: margin, right: margin },
+          margin: { top: 8.5, bottom: 9.5, left: margin, right: margin },
           head: headRows,
           body: bodyRows,
           foot: footRows,
           theme: 'grid',
           styles: {
-            fontSize: 6.8,
-            cellPadding: { top: 1.8, bottom: 1.8, left: 1.6, right: 1.6 },
+            fontSize: 7.0,
+            cellPadding: { top: 0.95, bottom: 0.95, left: 1.2, right: 1.2 },
             lineColor: [203, 213, 225],
             lineWidth: 0.2,
             textColor: [30, 41, 59],
@@ -1003,13 +1003,13 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
           rowPageBreak: 'avoid',
         });
 
-        cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 20) + 4.5;
+        cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 15) + 2.1;
       }
 
       if (hasPrintableCreditNotes) {
-        if (cursorY > pageH - 36) {
+        if (cursorY > pageH - 27) {
           doc.addPage();
-          cursorY = 14;
+          cursorY = 8.5;
         }
 
         autoTable(doc, {
@@ -1072,18 +1072,18 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
           },
         });
 
-        cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 20) + 4.5;
+        cursorY = ((doc as any).lastAutoTable?.finalY || cursorY + 15) + 2.5;
       }
 
       if (hasPrintableDebitNotes) {
-        if (cursorY > pageH - 36) {
+        if (cursorY > pageH - 27) {
           doc.addPage();
-          cursorY = 14;
+          cursorY = 8.5;
         }
 
         autoTable(doc, {
           startY: cursorY,
-          margin: { left: margin, right: margin },
+          margin: { top: 8.5, bottom: 9.5, left: margin, right: margin },
           head: [
             [
               {
@@ -1093,7 +1093,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                   fillColor: [254, 243, 199],
                   textColor: [146, 64, 14],
                   fontStyle: 'bold',
-                  fontSize: 7.8,
+                  fontSize: 7.6,
                   halign: 'left',
                 },
               },
@@ -1129,7 +1129,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
           theme: 'grid',
           styles: {
             fontSize: 7,
-            cellPadding: { top: 2, bottom: 2, left: 2, right: 2 },
+            cellPadding: { top: 1.3, bottom: 1.3, left: 1.6, right: 1.6 },
             lineColor: [252, 211, 77],
             lineWidth: 0.25,
           },
@@ -1148,14 +1148,14 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
     for (let i = 1; i <= pageCount; i++) {
       doc.setPage(i);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.4);
       doc.setTextColor(100, 116, 139);
       doc.text(
         `${sanitizePdfText(settings.shopName || 'Shop')} · Detailed Sales Invoices Report (${periodLabel})`,
         margin,
-        pageH - 6.5
+        pageH - 4.8
       );
-      doc.text(`Page ${i} of ${pageCount}`, pageW - margin, pageH - 6.5, { align: 'right' });
+      doc.text(`Page ${i} of ${pageCount}`, pageW - margin, pageH - 4.8, { align: 'right' });
     }
 
     const blob = doc.output('blob');
@@ -2049,7 +2049,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-1.5">
           {enrichedInvoices.map((entry) => {
             const headerText = buildInvoiceHeaderLine(entry);
             const footerText = buildInvoiceFooterLine(entry);

@@ -57,6 +57,7 @@ import {
   generateCollisionFreeId,
   generateNextSequentialId,
   generateUniqueBarcodeCode,
+  getShopFirstNameCodePrefix,
 } from '../utils/dedupe';
 import { Language } from '../utils/i18n';
 
@@ -392,7 +393,13 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
 
     const qty = isAccessory ? Math.max(1, Number(quantity) || 1) : 1;
     const finalImei = isAccessory
-      ? imei1.trim() || barcode.trim() || generateUniqueBarcodeCode(inventory, 'ACC')
+      ? imei1.trim() ||
+        barcode.trim() ||
+        generateUniqueBarcodeCode(
+          inventory,
+          getShopFirstNameCodePrefix(settings?.shopName, 'ACC'),
+          settings?.shopName
+        )
       : imei1.trim();
     const finalBarcode = barcode.trim() || (isAccessory ? finalImei : undefined);
 
@@ -3015,7 +3022,11 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
                             disabled={Boolean(imei1.trim() || barcode.trim())}
                             onClick={() => {
                               if (imei1.trim() || barcode.trim()) return;
-                              const autoSku = generateUniqueBarcodeCode(inventory, 'ACC');
+                              const autoSku = generateUniqueBarcodeCode(
+                                inventory,
+                                getShopFirstNameCodePrefix(settings?.shopName, 'ACC'),
+                                settings?.shopName
+                              );
                               setImei1(autoSku);
                               setBarcode(autoSku);
                             }}
