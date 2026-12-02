@@ -349,7 +349,7 @@ async function downloadAndSilentInstallUpdate(ghRelease) {
   isDownloadingDesktopUpdate = true;
   const safeVersion = String(ghRelease.version || 'latest').replace(/[^0-9A-Za-z._-]/g, '') || 'latest';
   const tmpExePath = path.join(os.tmpdir(), `QuickBILLPOS-Setup-${safeVersion}-${Date.now()}.exe`);
-  const tmpCmdPath = path.join(os.tmpdir(), `quickbill-apply-update-${Date.now()}.cmd`);
+  const tmpVbsPath = path.join(os.tmpdir(), `quickbill-apply-update-${Date.now()}.vbs`);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 180000);
@@ -429,24 +429,36 @@ async function downloadAndSilentInstallUpdate(ghRelease) {
     }
 
     const installedExePath = app.getPath('exe');
-    const batchLines = [
-      '@echo off',
-      'setlocal',
-      `set "TARGET_PID=${process.pid}"`,
-      'for /L %%i in (1,1,20) do (',
-      '  tasklist /FI "PID eq %TARGET_PID%" 2>nul | find "%TARGET_PID%" >nul || goto run_installer',
-      '  ping 127.0.0.1 -n 2 >nul',
-      ')',
-      ':run_installer',
-      `start /wait "" "${tmpExePath}" /S`,
-      `if exist "${installedExePath}" (`,
-      `  start "" "${installedExePath}"`,
-      ')',
-      `del /f /q "${tmpExePath}" >nul 2>&1`,
-      '(goto) 2>nul & del "%~f0"',
+    const escVbs = (s) => String(s || '').replace(/"/g, '""');
+    const vbsLines = [
+      'On Error Resume Next',
+      'Set shell = CreateObject("WScript.Shell")',
+      'Set fso = CreateObject("Scripting.FileSystemObject")',
+      `targetPid = ${Number(process.pid) || 0}`,
+      `setupExe = "${escVbs(tmpExePath)}"`,
+      `installedExe = "${escVbs(installedExePath)}"`,
+      'Set wmi = GetObject("winmgmts:\\\\.\\root\\cimv2")',
+      'For i = 1 To 30',
+      '  If targetPid <= 0 Or IsEmpty(wmi) Then Exit For',
+      '  Set procs = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE ProcessId = " & targetPid)',
+      '  If Err.Number <> 0 Or procs.Count = 0 Then Exit For',
+      '  WScript.Sleep 400',
+      'Next',
+      'WScript.Sleep 500',
+      'Err.Clear',
+      'rc = shell.Run(Chr(34) & setupExe & Chr(34) & " /S", 1, True)',
+      'If Err.Number <> 0 Or rc <> 0 Then',
+      '  Err.Clear',
+      '  shell.Run Chr(34) & setupExe & Chr(34), 1, True',
+      'End If',
+      'If fso.FileExists(installedExe) Then',
+      '  shell.Run Chr(34) & installedExe & Chr(34), 1, False',
+      'End If',
+      'fso.DeleteFile setupExe, True',
+      'fso.DeleteFile WScript.ScriptFullName, True',
       '',
     ];
-    fs.writeFileSync(tmpCmdPath, batchLines.join('\r\n'), 'utf8');
+    fs.writeFileSync(tmpVbsPath, vbsLines.join('\r\n'), 'utf8');
 
     if (desktopUpdateTimer) {
       clearInterval(desktopUpdateTimer);
@@ -459,7 +471,7 @@ async function downloadAndSilentInstallUpdate(ghRelease) {
       ]);
     }
 
-    const child = spawn('cmd.exe', ['/d', '/c', tmpCmdPath], {
+    const child = spawn('wscript.exe', ['//B', '//Nologo', tmpVbsPath], {
       detached: true,
       windowsHide: true,
       stdio: 'ignore',
@@ -480,7 +492,7 @@ async function downloadAndSilentInstallUpdate(ghRelease) {
       // ignore
     }
     try {
-      if (fs.existsSync(tmpCmdPath)) fs.unlinkSync(tmpCmdPath);
+      if (fs.existsSync(tmpVbsPath)) fs.unlinkSync(tmpVbsPath);
     } catch {
       // ignore
     }
