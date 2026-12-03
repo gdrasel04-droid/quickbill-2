@@ -343,7 +343,7 @@ export function buildA4InvoiceDocument(
                 </div>
               </div>
             </div>
-            <div class="qr-legal">${b.countryLabels.isBD ? 'Bangladesh NBR VAT Verification Data' : 'Bahrain VAT Decree-Law No. (48) of 2018 Verification Data'}</div>
+            <div class="qr-legal">${b.countryLabels.isBD ? 'Bangladesh NBR VAT Verification Data' : 'Bahrain NBR Official VAT Verification Data'}</div>
           `
               : `
             <div>

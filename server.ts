@@ -55,6 +55,7 @@ function isAllowedClientOrigin(origin: string | undefined, req?: express.Request
       parsed.hostname.endsWith('.aistudio.google.com') ||
       parsed.hostname.endsWith('.vercel.app') ||
       parsed.hostname.endsWith('.pages.dev') ||
+      parsed.hostname.endsWith('.workers.dev') ||
       parsed.hostname.endsWith('.netlify.app')
     ) {
       return true;

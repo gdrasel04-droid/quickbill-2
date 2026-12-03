@@ -4,16 +4,18 @@
  * and launches WhatsApp instantly with zero lag on both PC and Mobile.
  */
 
-import { A4InvoiceTheme, Invoice, ShopSettings } from '../types';
+import { A4InvoiceTheme, Invoice, RepairJob, ShopSettings } from '../types';
 import {
   formatWhatsAppPhoneNumber,
   generateWhatsAppInvoiceText,
+  generateWhatsAppRepairText,
 } from './helpers';
 import {
   computeA4InvoiceBreakdown,
   getInvoiceVisualPalette,
 } from './invoiceFormatting';
 import { drawVatQrOnCanvas, shouldShowVatQr } from './vatQrGenerator';
+import { createRepairTicketCanvas } from './whatsappSlipCanvases';
 
 export interface DispatchResult {
   success: boolean;
@@ -132,7 +134,8 @@ export const createInstantInvoiceCanvas = (
   settings: ShopSettings,
   logoImg?: HTMLImageElement | null,
   paymentQrImg?: HTMLImageElement | null,
-  themeOverride?: A4InvoiceTheme
+  themeOverride?: A4InvoiceTheme,
+  renderScale: number = 2
 ): HTMLCanvasElement => {
   const isBw = settings.a4PrintColorMode === 'bw';
   const palette = getInvoiceVisualPalette(themeOverride || settings.a4InvoiceTheme, isBw);
@@ -145,14 +148,14 @@ export const createInstantInvoiceCanvas = (
   if (!ctx) return canvas;
 
   const logicalWidth = 794;
-  const scale = 2;
+  const requestedScale = Math.max(1.5, Math.min(4, Number(renderScale) || 2));
   const margin = 28;
   const contentW = logicalWidth - margin * 2; // 738px
   const FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
   const FONT_MONO = '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace';
 
   // Initial sizing for accurate text width measurement
-  canvas.width = logicalWidth * scale;
+  canvas.width = Math.round(logicalWidth * requestedScale);
   canvas.height = 200;
 
   const activeLogo =
@@ -288,11 +291,21 @@ export const createInstantInvoiceCanvas = (
     20;
 
   const logicalHeight = Math.max(1123, Math.ceil(computedTotalH));
+  const safeScale = Math.max(
+    1.5,
+    Math.min(
+      requestedScale,
+      Math.sqrt(14_000_000 / Math.max(1, logicalWidth * logicalHeight)),
+      12000 / Math.max(1, logicalHeight)
+    )
+  );
 
-  // Allocate exact Retina canvas
-  canvas.width = logicalWidth * scale;
-  canvas.height = logicalHeight * scale;
-  ctx.scale(scale, scale);
+  // Allocate exact Retina / Print canvas
+  canvas.width = Math.round(logicalWidth * safeScale);
+  canvas.height = Math.round(logicalHeight * safeScale);
+  ctx.scale(safeScale, safeScale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // White page backdrop
   ctx.fillStyle = '#ffffff';
@@ -843,7 +856,7 @@ export const createInstantInvoiceCanvas = (
     ctx.fillText(
       b.countryLabels.isBD
         ? 'Bangladesh NBR VAT Verification Data'
-        : 'Bahrain VAT Decree-Law No. (48) of 2018 Verification Data',
+        : 'Bahrain NBR Official VAT Verification Data',
       margin + 14,
       y + bottomSplitH - 8
     );
@@ -1297,6 +1310,157 @@ export const dispatchWhatsAppInvoice = async (
     }
   } catch (navErr) {
     console.warn('[WhatsApp Navigation Warning]:', navErr);
+    if (isMobile) {
+      window.location.href = targetUrl;
+    } else {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  return {
+    success: true,
+    isMobile,
+    copiedToClipboard,
+    blob: photoBlob || undefined,
+  };
+};
+
+/**
+ * Generates Repair Service Ticket PNG Blob (for clipboard copy or download).
+ */
+export const generateRepairTicketPngBlob = async (
+  repair: RepairJob,
+  settings: ShopSettings
+): Promise<Blob | null> => {
+  const [logoImg, qrImg] = await Promise.all([
+    preloadLogoImage(settings.logoUrl || '/logo.png'),
+    preloadOptionalImage(settings.paymentQrUrl),
+  ]);
+  const canvas = createRepairTicketCanvas({
+    repair,
+    settings,
+    logoImg,
+    paymentQrImg: qrImg,
+  });
+  return canvasToBlob(canvas);
+};
+
+/**
+ * Generates and copies Repair Ticket PNG directly to clipboard for Ctrl+V / Mobile Paste.
+ */
+export const copyRepairTicketPngToClipboard = async (
+  repair: RepairJob,
+  settings: ShopSettings
+): Promise<{ copied: boolean; blob: Blob | null }> => {
+  try {
+    const blob = await generateRepairTicketPngBlob(repair, settings);
+    if (!blob) return { copied: false, blob: null };
+    const copied = await copyImageBlobToClipboard(blob);
+    return { copied, blob };
+  } catch (err) {
+    console.warn('[Repair Ticket Clipboard Copy Warning]:', err);
+    return { copied: false, blob: null };
+  }
+};
+
+/**
+ * Dispatches a Repair Ticket via WhatsApp:
+ * 1. Generates crisp 2x Repair Ticket PNG and copies it to clipboard (Ctrl+V / Mobile Paste).
+ * 2. Launches WhatsApp with the standardized message (including Custom Header & Footer).
+ */
+export const dispatchWhatsAppRepairTicket = async (
+  repair: RepairJob,
+  settings: ShopSettings,
+  customerPhone?: string,
+  preferredMode: 'desktop' | 'web' = 'desktop',
+  customMessage?: string
+): Promise<DispatchResult> => {
+  const isMobile = isMobileDevice();
+  const phoneToUse = customerPhone || repair.customerPhone || settings.phone || '';
+  const cleanPhone = formatWhatsAppPhoneNumber(phoneToUse);
+  const message = (customMessage || '').trim() || generateWhatsAppRepairText(repair, settings);
+  const encodedText = encodeURIComponent(message);
+
+  let copiedToClipboard = false;
+  let photoBlob: Blob | null = null;
+
+  try {
+    photoBlob = await generateRepairTicketPngBlob(repair, settings);
+    if (photoBlob) {
+      copiedToClipboard = await copyImageBlobToClipboard(photoBlob);
+    }
+  } catch (err) {
+    console.warn('[Repair Ticket Canvas Generation Warning]:', err);
+  }
+
+  let targetUrl = '';
+  const phoneParam = cleanPhone ? `phone=${cleanPhone}&` : '';
+
+  if (isMobile) {
+    targetUrl = cleanPhone
+      ? `whatsapp://send?phone=${cleanPhone}&text=${encodedText}`
+      : `whatsapp://send?text=${encodedText}`;
+  } else if (preferredMode === 'web') {
+    targetUrl = `https://web.whatsapp.com/send?${phoneParam}text=${encodedText}`;
+  } else {
+    targetUrl = `https://api.whatsapp.com/send?${phoneParam}text=${encodedText}`;
+  }
+
+  try {
+    try {
+      const win = typeof window !== 'undefined' ? (window as any) : null;
+      if (win) {
+        const electron = win.require ? win.require('electron') : win.electron;
+        if (electron?.shell?.openExternal) {
+          electron.shell.openExternal(targetUrl);
+          return {
+            success: true,
+            isMobile,
+            copiedToClipboard,
+            blob: photoBlob || undefined,
+          };
+        }
+      }
+    } catch {
+      // Continue with browser navigation fallback
+    }
+
+    if (isMobile) {
+      const a = document.createElement('a');
+      a.href = targetUrl;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try {
+          a.remove();
+        } catch {}
+      }, 500);
+
+      setTimeout(() => {
+        try {
+          if (document.hasFocus()) {
+            window.location.href = targetUrl;
+          }
+        } catch {}
+      }, 250);
+    } else {
+      const opened = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        const a = document.createElement('a');
+        a.href = targetUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          try {
+            a.remove();
+          } catch {}
+        }, 500);
+      }
+    }
+  } catch (navErr) {
+    console.warn('[WhatsApp Repair Navigation Warning]:', navErr);
     if (isMobile) {
       window.location.href = targetUrl;
     } else {

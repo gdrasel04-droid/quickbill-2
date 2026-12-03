@@ -17,6 +17,12 @@ import {
   Receipt,
   EyeOff,
   Zap,
+  MessageSquare,
+  ExternalLink,
+  Copy,
+  Check,
+  Download,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   BankAccount,
@@ -34,7 +40,7 @@ import {
   resolvePreferredBankForPayment,
 } from '../utils/paymentRouting';
 import { BankRoutingSelector, BenefitPayConfirmModal } from './BenefitPayAlertModal';
-import { formatCurrency, formatDate } from '../utils/helpers';
+import { formatCurrency, formatDate, generateWhatsAppRepairText } from '../utils/helpers';
 import {
   findDuplicateRepairForImei,
   generateUniqueRepairTokenId,
@@ -49,6 +55,12 @@ import { rsAlert, rsConfirm } from './RSDialog';
 import { sendRepairViaWhatsAppBackend } from '../utils/whatsappBackendClient';
 import { getActiveStorageShopId } from '../utils/storage';
 import { DEFAULT_MAIN_SHOP_ID } from '../utils/rbac';
+import {
+  copyRepairTicketPngToClipboard,
+  dispatchWhatsAppRepairTicket,
+  generateRepairTicketPngBlob,
+} from '../utils/whatsappDispatch';
+import { triggerBlobDownload } from '../utils/invoicePdfShare';
 
 export interface RepairCompletionPayload extends PaymentSettlementMetadata {
   totalBill: number;
@@ -154,6 +166,12 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
     initialBankId?: string;
     target: { kind: 'repair_form'; printAfterSave: boolean } | { kind: 'complete_invoice' };
   } | null>(null);
+  const [repairNotification, setRepairNotification] = useState<string | null>(null);
+  const [whatsAppModalRepair, setWhatsAppModalRepair] = useState<RepairJob | null>(null);
+  const [waTargetPhone, setWaTargetPhone] = useState('');
+  const [waPhoneWarning, setWaPhoneWarning] = useState('');
+  const [waTextCopied, setWaTextCopied] = useState(false);
+  const [waPngCopied, setWaPngCopied] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState<{
@@ -617,8 +635,83 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
     +((completeData.totalBill || 0) - (completeData.partsCost || 0)).toFixed(3)
   );
 
+  const handleOpenRepairWhatsAppModal = (repair: RepairJob) => {
+    setWhatsAppModalRepair(repair);
+    setWaTargetPhone(repair.customerPhone || '');
+    setWaPhoneWarning('');
+    setWaTextCopied(false);
+    setWaPngCopied(false);
+  };
+
+  const handleSendRepairWhatsApp = async (mode: 'desktop' | 'web') => {
+    if (!whatsAppModalRepair) return;
+    if (!waTargetPhone.trim()) {
+      setWaPhoneWarning(isBn ? 'গ্রাহকের WhatsApp নম্বর দিন' : 'Customer phone number is required');
+      return;
+    }
+    const targetRepair = whatsAppModalRepair;
+    const phone = waTargetPhone.trim();
+    setWhatsAppModalRepair(null);
+
+    const res = await dispatchWhatsAppRepairTicket(targetRepair, settings, phone, mode);
+    setRepairNotification(
+      res.copiedToClipboard
+        ? isBn
+          ? `Repair Token #${targetRepair.id} WhatsApp-এ পাঠানো হয়েছে! Repair Ticket PNG ক্লিপবোর্ডে কপি আছে — চ্যাটে Ctrl+V / Paste করুন।`
+          : `Repair Token #${targetRepair.id} dispatched to WhatsApp! Repair Ticket PNG copied to clipboard — press Ctrl+V (PC) or Paste (Mobile) in chat to attach.`
+        : isBn
+        ? `Repair Token #${targetRepair.id} WhatsApp-এ ওপেন হয়েছে।`
+        : `Repair Token #${targetRepair.id} opened in WhatsApp.`
+    );
+    setTimeout(() => setRepairNotification(null), 6500);
+  };
+
+  const handleCopyRepairSummaryText = () => {
+    if (!whatsAppModalRepair) return;
+    const text = generateWhatsAppRepairText(whatsAppModalRepair, settings);
+    void navigator.clipboard.writeText(text).then(() => {
+      setWaTextCopied(true);
+      setTimeout(() => setWaTextCopied(false), 3000);
+    });
+  };
+
+  const handleCopyRepairPngOnly = async () => {
+    if (!whatsAppModalRepair) return;
+    const res = await copyRepairTicketPngToClipboard(whatsAppModalRepair, settings);
+    if (res.copied) {
+      setWaPngCopied(true);
+      setTimeout(() => setWaPngCopied(false), 3500);
+    } else if (res.blob) {
+      triggerBlobDownload(res.blob, `Repair-Ticket-${whatsAppModalRepair.id}.png`);
+    }
+  };
+
+  const handleDownloadRepairPngOnly = async () => {
+    if (!whatsAppModalRepair) return;
+    const blob = await generateRepairTicketPngBlob(whatsAppModalRepair, settings);
+    if (blob) {
+      triggerBlobDownload(blob, `Repair-Ticket-${whatsAppModalRepair.id}.png`);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12">
+      {repairNotification && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between gap-3 shadow-sm animate-in fade-in">
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{repairNotification}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRepairNotification(null)}
+            className="text-emerald-600 hover:text-emerald-800 text-xs font-bold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Top Header & Metrics */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -768,11 +861,6 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredRepairs.map((r) => {
                   const cleanPhone = r.customerPhone.replace(/[^0-9]/g, '');
-                  const waReminderMsg = encodeURIComponent(
-                    isBn
-                      ? `আসসালামু আলাইকুম ${r.customerName}, ${settings.shopName} থেকে বলছি। আপনার মেরামতকৃত ডিভাইস (${r.deviceModel}, টোকেন: ${r.id}) এর স্ট্যাটাস: ${r.status}। বকেয়া বিল: ${r.dueAmount} ${settings.currency}। বিস্তারিত জানতে দোকানে যোগাযোগ করুন। ধন্যবাদ!`
-                      : `Hello ${r.customerName}, this is ${settings.shopName}. Your device repair (${r.deviceModel}, Token: ${r.id}) status: ${r.status}. Due balance: ${r.dueAmount} ${settings.currency}. Contact us for details. Thank you!`
-                  );
                   const partsCost = Number(r.partsCost ?? r.actualCost) || 0;
                   const shopProfit = Math.max(0, +((Number(r.estimatedCost) || 0) - partsCost).toFixed(3));
                   const linkedInvoice = r.invoiceId ? invoiceMap.get(r.invoiceId) : undefined;
@@ -806,41 +894,41 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                             {r.customerPhone}
                           </a>
                           {cleanPhone && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const activeSid =
-                                    (getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() ||
-                                    DEFAULT_MAIN_SHOP_ID;
-                                  void sendRepairViaWhatsAppBackend({
-                                    shopId: activeSid,
-                                    repair: r,
-                                    settings,
-                                    caption: decodeURIComponent(waReminderMsg),
-                                  });
-                                }}
-                                className="px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-[10px] inline-flex items-center gap-0.5 cursor-pointer"
-                                title={
-                                  isBn
-                                    ? 'Repair Ticket PNG-সহ ব্যাকএন্ড WhatsApp পাঠান'
-                                    : 'Send Repair Ticket PNG via Backend WhatsApp'
-                                }
-                              >
-                                <Zap className="w-2.5 h-2.5" />
-                                <span>Fast Sent</span>
-                              </button>
-                              <a
-                                href={`https://wa.me/${cleanPhone}?text=${waReminderMsg}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-emerald-600 hover:text-emerald-700 p-0.5"
-                                title="Send WhatsApp Update (Browser Link)"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                              </a>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const activeSid =
+                                  (getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID).trim() ||
+                                  DEFAULT_MAIN_SHOP_ID;
+                                void sendRepairViaWhatsAppBackend({
+                                  shopId: activeSid,
+                                  repair: r,
+                                  settings,
+                                });
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-[10px] inline-flex items-center gap-0.5 cursor-pointer"
+                              title={
+                                isBn
+                                  ? 'Repair Ticket PNG-সহ ব্যাকএন্ড WhatsApp পাঠান'
+                                  : 'Send Repair Ticket PNG via Backend WhatsApp'
+                              }
+                            >
+                              <Zap className="w-2.5 h-2.5" />
+                              <span>Fast Sent</span>
+                            </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRepairWhatsAppModal(r)}
+                            className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 p-1 rounded cursor-pointer transition-colors"
+                            title={
+                              isBn
+                                ? 'WhatsApp-এ পাঠান (PNG ক্লিপবোর্ড কপি / Ctrl+V সহ)'
+                                : 'Send via WhatsApp (Copies Repair Ticket PNG for Ctrl+V / Paste)'
+                            }
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </td>
 
@@ -1912,6 +2000,149 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
               <div className="pt-4 border-t border-slate-200 flex justify-between text-[10px] text-slate-400">
                 <span>Customer Signature</span>
                 <span>Authorized Shop Signature</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Repair Ticket WhatsApp Dispatch Modal (Copies PNG to Clipboard for Ctrl+V / Mobile Paste) */}
+      {whatsAppModalRepair && (
+        <div className="fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-900">
+                    {isBn ? 'WhatsApp-এ রিপেয়ার টিকিট পাঠান' : 'Send Repair Ticket via WhatsApp'}
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    Token #{whatsAppModalRepair.id} • {whatsAppModalRepair.deviceModel} •{' '}
+                    {formatCurrency(whatsAppModalRepair.estimatedCost, settings.currency)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWhatsAppModalRepair(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                  <span>{isBn ? 'গ্রাহকের WhatsApp মোবাইল নম্বর:' : 'Customer WhatsApp Mobile Number:'}</span>
+                  <span className="text-[10px] text-slate-400">Bahrain (+973) / BD (+880)</span>
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={waTargetPhone}
+                    onChange={(e) => {
+                      setWaTargetPhone(e.target.value);
+                      if (waPhoneWarning) setWaPhoneWarning('');
+                    }}
+                    placeholder={isBn ? 'যেমন: 33782356 বা +973 33782356' : 'e.g. 33782356 or +973 33782356'}
+                    className="w-full pl-9 pr-3 py-2 text-xs font-mono font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all text-slate-900"
+                  />
+                </div>
+                {waPhoneWarning && (
+                  <p className="text-[11px] text-rose-600 font-semibold mt-1">{waPhoneWarning}</p>
+                )}
+              </div>
+
+              <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl p-3 text-[11px] text-emerald-900">
+                <div className="font-bold flex items-center gap-1.5 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {isBn ? 'গ্রাহক:' : 'Customer:'} {whatsAppModalRepair.customerName}
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-800">
+                  {isBn
+                    ? 'পাঠালে Repair Ticket PNG স্বয়ংক্রিয়ভাবে ক্লিপবোর্ডে কপি হয়ে যাবে। চ্যাটে Ctrl+V (PC) বা Paste (Mobile) চাপলেই ছবি অ্যাটাচ হবে।'
+                    : 'Sending automatically copies the Repair Ticket PNG to your clipboard. Press Ctrl+V (PC) or Paste (Mobile) inside WhatsApp chat to attach.'}
+                </p>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleSendRepairWhatsApp('desktop')}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer transition-all"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>
+                    {isBn
+                      ? '📱 WhatsApp অ্যাপে পাঠান (PNG ক্লিপবোর্ড সহ)'
+                      : '📱 Send via WhatsApp App (Copies PNG for Paste)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSendRepairWhatsApp('web')}
+                  className="w-full py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                >
+                  <ExternalLink className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    {isBn ? '🌐 WhatsApp Web-এ পাঠান (ব্রাউজার)' : '🌐 Send via WhatsApp Web (Browser)'}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyRepairPngOnly()}
+                    className="py-2 px-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-all border border-blue-200"
+                  >
+                    {waPngCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700 font-bold">{isBn ? 'কপি!' : 'Copied!'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'PNG কপি' : 'Copy PNG'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadRepairPngOnly()}
+                    className="py-2 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-all"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'PNG সেভ' : 'Save PNG'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyRepairSummaryText}
+                    className="py-2 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-all"
+                  >
+                    {waTextCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700 font-bold">{isBn ? 'কপি!' : 'Copied!'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'টেক্সট' : 'Copy Text'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

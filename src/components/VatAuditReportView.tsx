@@ -30,7 +30,15 @@ import {
   Check,
   FileSpreadsheet,
 } from 'lucide-react';
-import { CreditDebitNote, Invoice, PurchaseRecord, ShopSettings } from '../types';
+import {
+  CreditDebitNote,
+  CustomerRecord,
+  Invoice,
+  PartySupplierRecord,
+  PurchaseRecord,
+  ShopExpense,
+  ShopSettings,
+} from '../types';
 import { Language } from '../utils/i18n';
 import { formatCurrency, formatDateTime, getCurrencyDecimals, getShopCountryLabels, sanitizePdfText } from '../utils/helpers';
 import { extractLocalDateString, formatLocalDateIso } from '../utils/calculations';
@@ -42,6 +50,9 @@ import { exportWorkbookToExcel } from '../utils/excelExport';
 interface VatAuditReportViewProps {
   invoices: Invoice[];
   purchases: PurchaseRecord[];
+  expenses?: ShopExpense[];
+  parties?: PartySupplierRecord[];
+  customers?: CustomerRecord[];
   creditDebitNotes?: CreditDebitNote[];
   settings: ShopSettings;
   language?: Language;
@@ -64,10 +75,11 @@ export type VatPeriodFilter =
 export interface UnifiedVatAuditRow {
   id: string;
   refNo: string;
-  type: 'sale' | 'purchase' | 'credit_note' | 'debit_note';
+  type: 'sale' | 'purchase' | 'expense_vat' | 'credit_note' | 'debit_note';
   date: string;
   partyName: string;
   partyPhone?: string;
+  partyVatTrn?: string;
   paymentMethod: string;
   paymentStatus: string;
   auditStatusBadge?: 'Returned' | 'Refunded' | 'Partial Return' | 'Partial Refund';
@@ -81,12 +93,16 @@ export interface UnifiedVatAuditRow {
   itemCount: number;
   rawInvoice?: Invoice;
   rawPurchase?: PurchaseRecord;
+  rawExpense?: ShopExpense;
   rawNote?: CreditDebitNote;
 }
 
 export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
   invoices = [],
   purchases = [],
+  expenses = [],
+  parties = [],
+  customers = [],
   creditDebitNotes = [],
   settings,
   language = 'en',
@@ -227,6 +243,66 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
     };
   }, [periodFilter, customStartDate, customEndDate, currentYear]);
 
+  // Customer & Supplier VAT TRN Lookup Helpers
+  const customerTrnLookup = useMemo(() => {
+    const byId = new Map<string, string>();
+    const byPhone = new Map<string, string>();
+    const byName = new Map<string, string>();
+    customers.forEach((c) => {
+      const trn = (c.vatTrn || '').trim();
+      if (!trn) return;
+      if (c.id) byId.set(c.id, trn);
+      const pDigits = (c.phone || '').replace(/\D/g, '');
+      if (pDigits.length >= 6) byPhone.set(pDigits.slice(-8), trn);
+      const nKey = (c.name || '').trim().toLowerCase();
+      if (nKey) byName.set(nKey, trn);
+    });
+    return { byId, byPhone, byName };
+  }, [customers]);
+
+  const supplierTrnLookup = useMemo(() => {
+    const byId = new Map<string, string>();
+    const byPhone = new Map<string, string>();
+    const byName = new Map<string, string>();
+    parties.forEach((p) => {
+      const trn = (p.vatTrn || '').trim();
+      if (!trn) return;
+      if (p.id) byId.set(p.id, trn);
+      const pDigits = (p.phone || '').replace(/\D/g, '');
+      if (pDigits.length >= 6) byPhone.set(pDigits.slice(-8), trn);
+      const nKey = (p.name || '').trim().toLowerCase();
+      if (nKey) byName.set(nKey, trn);
+    });
+    purchases.forEach((pur) => {
+      const trn = (pur.supplierVatTrn || '').trim();
+      if (!trn) return;
+      const pDigits = (pur.supplierPhone || '').replace(/\D/g, '');
+      if (pDigits.length >= 6 && !byPhone.has(pDigits.slice(-8))) byPhone.set(pDigits.slice(-8), trn);
+      const nKey = (pur.supplierName || '').trim().toLowerCase();
+      if (nKey && !byName.has(nKey)) byName.set(nKey, trn);
+    });
+    return { byId, byPhone, byName };
+  }, [parties, purchases]);
+
+  const resolvePartyTrn = (
+    role: 'customer' | 'supplier',
+    explicitTrn?: string,
+    id?: string,
+    phone?: string,
+    name?: string
+  ): string | undefined => {
+    if (explicitTrn && explicitTrn.trim()) return explicitTrn.trim();
+    const mapSet = role === 'customer' ? customerTrnLookup : supplierTrnLookup;
+    if (id && mapSet.byId.has(id)) return mapSet.byId.get(id);
+    const pDigits = (phone || '').replace(/\D/g, '');
+    if (pDigits.length >= 6 && mapSet.byPhone.has(pDigits.slice(-8))) {
+      return mapSet.byPhone.get(pDigits.slice(-8));
+    }
+    const nKey = (name || '').trim().toLowerCase();
+    if (nKey && mapSet.byName.has(nKey)) return mapSet.byName.get(nKey);
+    return undefined;
+  };
+
   // Transform Invoices into Unified Audit Rows (keep Returned & Refunded invoices visible with Return/Refund badge)
   const salesAuditRows: UnifiedVatAuditRow[] = useMemo(() => {
     const rows: UnifiedVatAuditRow[] = [];
@@ -282,6 +358,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         date: inv.date || new Date().toISOString(),
         partyName: inv.customerName || 'Walk-in Customer',
         partyPhone: inv.customerPhone,
+        partyVatTrn: resolvePartyTrn('customer', inv.customerVatTrn, undefined, inv.customerPhone, inv.customerName),
         paymentMethod: inv.paymentMethod || 'Cash',
         paymentStatus: auditStatusBadge || inv.paymentStatus || 'Paid',
         auditStatusBadge,
@@ -297,7 +374,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       });
     });
     return rows;
-  }, [invoices, defaultRate]);
+  }, [invoices, defaultRate, customerTrnLookup]);
 
   // Transform Purchases into Unified Audit Rows
   const purchaseAuditRows: UnifiedVatAuditRow[] = useMemo(() => {
@@ -337,6 +414,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         date: pur.date || pur.createdAt || new Date().toISOString(),
         partyName: pur.supplierName || 'General Supplier',
         partyPhone: pur.supplierPhone,
+        partyVatTrn: resolvePartyTrn('supplier', pur.supplierVatTrn, undefined, pur.supplierPhone, pur.supplierName),
         paymentMethod: pur.paymentMethod || 'Cash',
         paymentStatus: pur.paymentStatus || 'Paid',
         taxableBase: base,
@@ -347,7 +425,46 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         rawPurchase: pur,
       };
     });
-  }, [purchases, defaultRate]);
+  }, [purchases, defaultRate, supplierTrnLookup]);
+
+  // Transform Recoverable Input VAT Shop Expenses (Rent, Telecom, Courier, Utilities with Tax Bill)
+  const expenseAuditRows: UnifiedVatAuditRow[] = useMemo(() => {
+    return expenses
+      .filter((e) => e && (Number(e.vatAmount) || 0) > 0)
+      .map((e) => {
+        const vatAmt = +Math.max(0, Number(e.vatAmount) || 0).toFixed(3);
+        const gross = +Math.max(0, Number(e.amount) || 0).toFixed(3);
+        const base = +(
+          typeof e.taxableAmount === 'number' && !isNaN(e.taxableAmount)
+            ? Math.max(0, e.taxableAmount)
+            : Math.max(0, gross - vatAmt)
+        ).toFixed(3);
+        const rate =
+          typeof e.vatRatePercent === 'number' && !isNaN(e.vatRatePercent)
+            ? e.vatRatePercent
+            : vatAmt > 0 && base > 0
+            ? +((vatAmt / base) * 100).toFixed(1)
+            : defaultRate;
+        const vendorName = (e.supplierName || e.title || 'Operating Expense').trim();
+        return {
+          id: e.id,
+          refNo: (e.receiptRef || '').trim() || e.id,
+          type: 'expense_vat',
+          date: e.date || e.createdAt || new Date().toISOString(),
+          partyName: vendorName,
+          partyVatTrn: resolvePartyTrn('supplier', e.supplierVatTrn, undefined, undefined, vendorName),
+          paymentMethod: e.paymentMethod || 'Cash',
+          paymentStatus: 'Input VAT Expense',
+          statusNote: e.category ? `${e.category} · ${e.title}` : e.title,
+          taxableBase: base,
+          vatRatePercent: rate,
+          vatAmount: vatAmt,
+          grossTotal: gross,
+          itemCount: 1,
+          rawExpense: e,
+        };
+      });
+  }, [expenses, defaultRate, supplierTrnLookup]);
 
   // Transform Active Credit & Debit Notes into Unified Audit Rows
   const noteAuditRows: UnifiedVatAuditRow[] = useMemo(() => {
@@ -366,6 +483,13 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
           date: n.date || n.createdAt || new Date().toISOString(),
           partyName: n.partyName,
           partyPhone: n.partyPhone,
+          partyVatTrn: resolvePartyTrn(
+            isCredit ? 'customer' : 'supplier',
+            undefined,
+            n.partyId,
+            n.partyPhone,
+            n.partyName
+          ),
           paymentMethod:
             n.settlementMode === 'bank'
               ? 'Bank Transfer'
@@ -382,12 +506,12 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
           rawNote: n,
         };
       });
-  }, [creditDebitNotes]);
+  }, [creditDebitNotes, customerTrnLookup, supplierTrnLookup]);
 
   const getSignedVatImpact = (r: UnifiedVatAuditRow): number => {
     if (r.type === 'sale') return r.vatAmount;
     if (r.type === 'credit_note') return -r.vatAmount;
-    if (r.type === 'purchase') return -r.vatAmount;
+    if (r.type === 'purchase' || r.type === 'expense_vat') return -r.vatAmount;
     return r.vatAmount; // debit_note reduces input VAT credit -> +net payable
   };
 
@@ -395,11 +519,11 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
   const filteredRows = useMemo(() => {
     let combined: UnifiedVatAuditRow[] = [];
     if (typeFilter === 'all') {
-      combined = [...salesAuditRows, ...purchaseAuditRows, ...noteAuditRows];
+      combined = [...salesAuditRows, ...purchaseAuditRows, ...expenseAuditRows, ...noteAuditRows];
     } else if (typeFilter === 'sales') {
       combined = [...salesAuditRows, ...noteAuditRows.filter((n) => n.type === 'credit_note')];
     } else {
-      combined = [...purchaseAuditRows, ...noteAuditRows.filter((n) => n.type === 'debit_note')];
+      combined = [...purchaseAuditRows, ...expenseAuditRows, ...noteAuditRows.filter((n) => n.type === 'debit_note')];
     }
 
     // Filter by date range
@@ -416,41 +540,45 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
           r.refNo.toLowerCase().includes(q) ||
           r.partyName.toLowerCase().includes(q) ||
           (r.partyPhone && r.partyPhone.toLowerCase().includes(q)) ||
+          (r.partyVatTrn && r.partyVatTrn.toLowerCase().includes(q)) ||
           (r.auditStatusBadge && r.auditStatusBadge.toLowerCase().includes(q))
       );
     }
 
     // Sort descending by date
     return combined.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [salesAuditRows, purchaseAuditRows, noteAuditRows, typeFilter, startDate, endDate, searchQuery]);
+  }, [salesAuditRows, purchaseAuditRows, expenseAuditRows, noteAuditRows, typeFilter, startDate, endDate, searchQuery]);
 
   // Financial Metrics Summary (Only within selected date range)
   const metrics = useMemo(() => {
-    const periodSales = salesAuditRows.filter((r) => {
+    const inPeriod = (r: UnifiedVatAuditRow) => {
       const d = extractLocalDateString(r.date) || r.date.slice(0, 10);
       return d >= startDate && d <= endDate;
-    });
+    };
 
-    const periodPurchases = purchaseAuditRows.filter((r) => {
-      const d = extractLocalDateString(r.date) || r.date.slice(0, 10);
-      return d >= startDate && d <= endDate;
-    });
-
-    const periodNotes = noteAuditRows.filter((r) => {
-      const d = extractLocalDateString(r.date) || r.date.slice(0, 10);
-      return d >= startDate && d <= endDate;
-    });
+    const periodSales = salesAuditRows.filter(inPeriod);
+    const periodPurchases = purchaseAuditRows.filter(inPeriod);
+    const periodExpenses = expenseAuditRows.filter(inPeriod);
+    const periodNotes = noteAuditRows.filter(inPeriod);
 
     const periodCreditNotes = periodNotes.filter((n) => n.type === 'credit_note');
     const periodDebitNotes = periodNotes.filter((n) => n.type === 'debit_note');
 
-    const totalOutputVat =
-      periodSales.reduce((acc, r) => acc + r.vatAmount, 0) -
-      periodCreditNotes.reduce((acc, r) => acc + r.vatAmount, 0);
+    const standardSales = periodSales.filter((r) => r.vatAmount > 0);
+    const zeroRatedSales = periodSales.filter((r) => r.vatAmount <= 0);
+    const standardPurchases = periodPurchases.filter((r) => r.vatAmount > 0);
+    const zeroRatedPurchases = periodPurchases.filter((r) => r.vatAmount <= 0);
+
+    const standardRatedTaxableSales = standardSales.reduce((acc, r) => acc + r.taxableBase, 0);
+    const salesOutputVat = periodSales.reduce((acc, r) => acc + r.vatAmount, 0);
+    const zeroRatedOrNonVatSales = zeroRatedSales.reduce((acc, r) => acc + r.taxableBase, 0);
+    const creditNoteBaseAdjustment = periodCreditNotes.reduce((acc, r) => acc + r.taxableBase, 0);
+    const creditNoteVatAdjustment = periodCreditNotes.reduce((acc, r) => acc + r.vatAmount, 0);
+
+    const totalOutputVat = salesOutputVat - creditNoteVatAdjustment;
     const totalTaxableSales = Math.max(
       0,
-      periodSales.reduce((acc, r) => acc + r.taxableBase, 0) -
-        periodCreditNotes.reduce((acc, r) => acc + r.taxableBase, 0)
+      standardRatedTaxableSales + zeroRatedOrNonVatSales - creditNoteBaseAdjustment
     );
     const totalGrossSales = Math.max(
       0,
@@ -458,49 +586,88 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         periodCreditNotes.reduce((acc, r) => acc + r.grossTotal, 0)
     );
 
-    const totalInputVat =
-      periodPurchases.reduce((acc, r) => acc + r.vatAmount, 0) -
-      periodDebitNotes.reduce((acc, r) => acc + r.vatAmount, 0);
+    const standardRatedTaxablePurchases = standardPurchases.reduce((acc, r) => acc + r.taxableBase, 0);
+    const zeroRatedOrNonVatPurchases = zeroRatedPurchases.reduce((acc, r) => acc + r.taxableBase, 0);
+    const purchasesInputVat = periodPurchases.reduce((acc, r) => acc + r.vatAmount, 0);
+    const recoverableExpensesBase = periodExpenses.reduce((acc, r) => acc + r.taxableBase, 0);
+    const recoverableExpensesVat = periodExpenses.reduce((acc, r) => acc + r.vatAmount, 0);
+    const debitNoteBaseAdjustment = periodDebitNotes.reduce((acc, r) => acc + r.taxableBase, 0);
+    const debitNoteVatAdjustment = periodDebitNotes.reduce((acc, r) => acc + r.vatAmount, 0);
+
+    const totalInputVat = purchasesInputVat + recoverableExpensesVat - debitNoteVatAdjustment;
     const totalTaxablePurchases = Math.max(
       0,
-      periodPurchases.reduce((acc, r) => acc + r.taxableBase, 0) -
-        periodDebitNotes.reduce((acc, r) => acc + r.taxableBase, 0)
+      standardRatedTaxablePurchases + recoverableExpensesBase - debitNoteBaseAdjustment
     );
     const totalGrossPurchases = Math.max(
       0,
-      periodPurchases.reduce((acc, r) => acc + r.grossTotal, 0) -
+      periodPurchases.reduce((acc, r) => acc + r.grossTotal, 0) +
+        periodExpenses.reduce((acc, r) => acc + r.grossTotal, 0) -
         periodDebitNotes.reduce((acc, r) => acc + r.grossTotal, 0)
     );
 
     // Net VAT Payable = Output VAT - Input VAT
     const netVatPayable = +(totalOutputVat - totalInputVat).toFixed(3);
+    const vatRefundableCredit = netVatPayable < 0 ? +Math.abs(netVatPayable).toFixed(3) : 0;
     const returnRefundCount = periodSales.filter((r) => Boolean(r.auditStatusBadge)).length;
 
     return {
+      standardRatedTaxableSales: +standardRatedTaxableSales.toFixed(3),
+      standardRatedSalesCount: standardSales.length,
+      zeroRatedOrNonVatSales: +zeroRatedOrNonVatSales.toFixed(3),
+      zeroRatedSalesCount: zeroRatedSales.length,
+      salesOutputVat: +salesOutputVat.toFixed(3),
+      creditNoteBaseAdjustment: +creditNoteBaseAdjustment.toFixed(3),
+      creditNoteVatAdjustment: +creditNoteVatAdjustment.toFixed(3),
+      creditNoteCount: periodCreditNotes.length,
       totalOutputVat: +totalOutputVat.toFixed(3),
       totalTaxableSales: +totalTaxableSales.toFixed(3),
       totalGrossSales: +totalGrossSales.toFixed(3),
       salesCount: periodSales.length,
       returnRefundCount,
 
+      standardRatedTaxablePurchases: +standardRatedTaxablePurchases.toFixed(3),
+      standardRatedPurchasesCount: standardPurchases.length,
+      zeroRatedOrNonVatPurchases: +zeroRatedOrNonVatPurchases.toFixed(3),
+      zeroRatedPurchasesCount: zeroRatedPurchases.length,
+      purchasesInputVat: +purchasesInputVat.toFixed(3),
+      recoverableExpensesBase: +recoverableExpensesBase.toFixed(3),
+      recoverableExpensesVat: +recoverableExpensesVat.toFixed(3),
+      expensesCount: periodExpenses.length,
+      debitNoteBaseAdjustment: +debitNoteBaseAdjustment.toFixed(3),
+      debitNoteVatAdjustment: +debitNoteVatAdjustment.toFixed(3),
+      debitNoteCount: periodDebitNotes.length,
       totalInputVat: +totalInputVat.toFixed(3),
       totalTaxablePurchases: +totalTaxablePurchases.toFixed(3),
       totalGrossPurchases: +totalGrossPurchases.toFixed(3),
-      purchasesCount: periodPurchases.length,
+      purchasesCount: periodPurchases.length + periodExpenses.length,
       notesCount: periodNotes.length,
 
       netVatPayable,
-      totalTransactionCount: periodSales.length + periodPurchases.length + periodNotes.length,
+      vatRefundableCredit,
+      totalTransactionCount:
+        periodSales.length + periodPurchases.length + periodExpenses.length + periodNotes.length,
     };
-  }, [salesAuditRows, purchaseAuditRows, noteAuditRows, startDate, endDate]);
+  }, [salesAuditRows, purchaseAuditRows, expenseAuditRows, noteAuditRows, startDate, endDate]);
+
+  const formatRowTypeLabel = (r: UnifiedVatAuditRow): string => {
+    if (r.type === 'sale') {
+      return r.auditStatusBadge ? `Sale (${r.auditStatusBadge})` : 'Sale (Output VAT)';
+    }
+    if (r.type === 'purchase') return 'Purchase (Input VAT)';
+    if (r.type === 'expense_vat') return 'Expense (Input VAT)';
+    if (r.type === 'credit_note') return 'Credit Note (-Output VAT)';
+    return 'Debit Note (-Input VAT)';
+  };
 
   // Export to CSV
   const handleExportCsv = () => {
     const headers = [
-      'Ref Number',
+      'Ref / Tax Invoice No',
       'Transaction Type',
       'Date & Time',
-      'Customer/Supplier Party',
+      'Party (Customer / Supplier)',
+      'Counterparty VAT TRN',
       'Phone',
       'Payment Mode',
       'Payment Status',
@@ -512,17 +679,10 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
 
     const rows = filteredRows.map((r) => [
       `"${r.refNo}"`,
-      r.type === 'sale'
-        ? r.auditStatusBadge
-          ? `Sales (${r.auditStatusBadge})`
-          : 'Sales (Output VAT)'
-        : r.type === 'purchase'
-        ? 'Purchase (Input VAT)'
-        : r.type === 'credit_note'
-        ? 'Credit Note (-Output VAT)'
-        : 'Debit Note (-Input VAT)',
+      formatRowTypeLabel(r),
       `"${formatDateTime(r.date)}"`,
-      `"${r.partyName}"`,
+      `"${r.partyName.replace(/"/g, '""')}"`,
+      `"${r.partyVatTrn || ''}"`,
       `"${r.partyPhone || ''}"`,
       r.paymentMethod,
       r.paymentStatus,
@@ -553,18 +713,30 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       filename: `${isBD ? 'BD' : 'Bahrain'}-NBR-VAT-Audit-${startDate}-to-${endDate}`,
       sheets: [
         {
-          name: 'VAT Summary',
-          title: `${settings.shopName || 'SHOP'} - ${countryLabels.taxAuthorityShort} VAT Audit Summary`,
+          name: 'NBR VAT Return Summary',
+          title: `${settings.shopName || 'SHOP'} - ${countryLabels.taxAuthorityShort} VAT Return & Audit Summary`,
           subtitle: `${countryLabels.regShort}: ${crNo} | ${countryLabels.taxShort}: ${vatTrn} | Period: ${startDate} to ${endDate}`,
-          headers: ['Metric', `Amount (${currencySymbol})`],
+          headers: ['Return Section / Line Item', `Taxable Base (${currencySymbol})`, `VAT Amount (${currencySymbol})`],
           rows: [
-            ['Output VAT (Sales & Credit Notes)', Number(metrics.totalOutputVat.toFixed(decimals))],
-            ['Input VAT (Purchases & Debit Notes)', Number(metrics.totalInputVat.toFixed(decimals))],
-            ['Net VAT Payable / (Refundable)', Number(metrics.netVatPayable.toFixed(decimals))],
-            ['Taxable Sales Base', Number(metrics.totalTaxableSales.toFixed(decimals))],
-            ['Gross Sales Turnover', Number(metrics.totalGrossSales.toFixed(decimals))],
-            ['Return / Refund Invoices Count', metrics.returnRefundCount],
-            ['Total Audit Transactions', filteredRows.length],
+            ['Standard-Rated Domestic Sales', Number(metrics.standardRatedTaxableSales.toFixed(decimals)), Number(metrics.salesOutputVat.toFixed(decimals))],
+            ['Zero-Rated / Non-VAT Sales', Number(metrics.zeroRatedOrNonVatSales.toFixed(decimals)), 0],
+            ['Less: Sales Credit Notes / Adjustments', Number((-metrics.creditNoteBaseAdjustment).toFixed(decimals)), Number((-metrics.creditNoteVatAdjustment).toFixed(decimals))],
+            ['TOTAL OUTPUT VAT DUE', Number(metrics.totalTaxableSales.toFixed(decimals)), Number(metrics.totalOutputVat.toFixed(decimals))],
+            ['Standard-Rated Supplier Purchases (Stock)', Number(metrics.standardRatedTaxablePurchases.toFixed(decimals)), Number(metrics.purchasesInputVat.toFixed(decimals))],
+            ['Recoverable Operating Expenses (Tax Bills)', Number(metrics.recoverableExpensesBase.toFixed(decimals)), Number(metrics.recoverableExpensesVat.toFixed(decimals))],
+            ['Zero-Rated / Non-VAT Purchases', Number(metrics.zeroRatedOrNonVatPurchases.toFixed(decimals)), 0],
+            ['Less: Purchase Debit Notes / Adjustments', Number((-metrics.debitNoteBaseAdjustment).toFixed(decimals)), Number((-metrics.debitNoteVatAdjustment).toFixed(decimals))],
+            ['TOTAL RECOVERABLE INPUT VAT', Number(metrics.totalTaxablePurchases.toFixed(decimals)), Number(metrics.totalInputVat.toFixed(decimals))],
+            [
+              metrics.netVatPayable >= 0
+                ? `NET VAT PAYABLE TO ${countryLabels.taxAuthorityShort}`
+                : 'NET VAT REFUNDABLE / CARRY-FORWARD CREDIT',
+              '',
+              Number(metrics.netVatPayable.toFixed(decimals)),
+            ],
+            ['Gross Sales Turnover (Incl. VAT)', Number(metrics.totalGrossSales.toFixed(decimals)), ''],
+            ['Return / Refund Invoices Count', metrics.returnRefundCount, ''],
+            ['Total Audit Entries Exported', filteredRows.length, ''],
           ],
         },
         {
@@ -575,6 +747,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             'Type',
             'Date & Time',
             'Party (Customer / Supplier)',
+            'Counterparty VAT TRN',
             'Phone',
             'Payment Mode',
             'Payment Status',
@@ -586,17 +759,10 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
           rows: filteredRows.map((r, i) => [
             i + 1,
             r.refNo,
-            r.type === 'sale'
-              ? r.auditStatusBadge
-                ? `Sale (${r.auditStatusBadge})`
-                : 'Sale (Output VAT)'
-              : r.type === 'purchase'
-              ? 'Purchase (Input VAT)'
-              : r.type === 'credit_note'
-              ? 'Credit Note (-Output VAT)'
-              : 'Debit Note (-Input VAT)',
+            formatRowTypeLabel(r),
             formatDateTime(r.date),
             r.partyName,
+            r.partyVatTrn || '',
             r.partyPhone || '',
             r.paymentMethod,
             r.paymentStatus,
@@ -609,6 +775,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             '',
             'TOTALS',
             `${filteredRows.length} entries`,
+            '',
             '',
             '',
             '',
@@ -703,7 +870,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(`${metrics.salesCount} sales invoices`, 17, startY + 14);
+      doc.text(`${metrics.salesCount} sales invoices (${metrics.standardRatedSalesCount} VAT)`, 17, startY + 14);
 
       // Card 2: Input VAT
       const c2X = 14 + cardWidth + 3;
@@ -713,14 +880,14 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
       doc.setTextColor(30, 64, 175);
-      doc.text('2. INPUT VAT (PURCHASES)', c2X + 3, startY + 5);
+      doc.text('2. INPUT VAT (PURCHASES & EXP)', c2X + 3, startY + 5);
       doc.setFontSize(10);
       doc.setTextColor(37, 99, 235);
       doc.text(`-${metrics.totalInputVat.toFixed(decimals)} ${currencySymbol}`, c2X + 3, startY + 10.5);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(`${metrics.purchasesCount} purchase bills`, c2X + 3, startY + 14);
+      doc.text(`${metrics.purchasesCount} input bills & expenses`, c2X + 3, startY + 14);
 
       // Card 3: Net VAT
       const c3X = c2X + cardWidth + 3;
@@ -731,7 +898,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7);
       doc.setTextColor(isPayable ? 153 : 22, isPayable ? 27 : 101, isPayable ? 27 : 52);
-      doc.text(isPayable ? '3. NET VAT PAYABLE TO NBR' : '3. NET VAT REFUNDABLE', c3X + 3, startY + 5);
+      doc.text(isPayable ? `3. NET VAT PAYABLE TO ${countryLabels.taxAuthorityShort}` : '3. NET VAT CREDIT / REFUNDABLE', c3X + 3, startY + 5);
       doc.setFontSize(10);
       doc.setTextColor(isPayable ? 185 : 5, isPayable ? 28 : 150, isPayable ? 28 : 105);
       doc.text(`${metrics.netVatPayable.toFixed(decimals)} ${currencySymbol}`, c3X + 3, startY + 10.5);
@@ -757,7 +924,99 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       doc.setTextColor(71, 85, 105);
       doc.text(`Total ${filteredRows.length} audit entries`, c4X + 3, startY + 14);
 
-      // AutoTable
+      // Official NBR VAT Return Summary Table (Auditor Filing Box Breakdown)
+      const returnSummaryRows: (string | number)[][] = [
+        [
+          `Standard-Rated Domestic Sales (${isVatEnabled ? defaultRate : 0}%)`,
+          metrics.standardRatedSalesCount,
+          metrics.standardRatedTaxableSales.toFixed(decimals),
+          `+${metrics.salesOutputVat.toFixed(decimals)}`,
+        ],
+        [
+          'Zero-Rated / Non-VAT Sales (0%)',
+          metrics.zeroRatedSalesCount,
+          metrics.zeroRatedOrNonVatSales.toFixed(decimals),
+          (0).toFixed(decimals),
+        ],
+        [
+          'Sales Credit Notes & Adjustments',
+          metrics.creditNoteCount,
+          metrics.creditNoteBaseAdjustment > 0 ? `-${metrics.creditNoteBaseAdjustment.toFixed(decimals)}` : (0).toFixed(decimals),
+          metrics.creditNoteVatAdjustment > 0 ? `-${metrics.creditNoteVatAdjustment.toFixed(decimals)}` : (0).toFixed(decimals),
+        ],
+        [
+          'Standard-Rated Stock Purchases (Input VAT)',
+          metrics.standardRatedPurchasesCount,
+          metrics.standardRatedTaxablePurchases.toFixed(decimals),
+          `-${metrics.purchasesInputVat.toFixed(decimals)}`,
+        ],
+        [
+          'Recoverable Operating Expenses (Tax Bills)',
+          metrics.expensesCount,
+          metrics.recoverableExpensesBase.toFixed(decimals),
+          `-${metrics.recoverableExpensesVat.toFixed(decimals)}`,
+        ],
+        [
+          'Zero-Rated / Non-VAT Purchases',
+          metrics.zeroRatedPurchasesCount,
+          metrics.zeroRatedOrNonVatPurchases.toFixed(decimals),
+          (0).toFixed(decimals),
+        ],
+        [
+          'Purchase Debit Notes & Adjustments',
+          metrics.debitNoteCount,
+          metrics.debitNoteBaseAdjustment > 0 ? `-${metrics.debitNoteBaseAdjustment.toFixed(decimals)}` : (0).toFixed(decimals),
+          metrics.debitNoteVatAdjustment > 0 ? `+${metrics.debitNoteVatAdjustment.toFixed(decimals)}` : (0).toFixed(decimals),
+        ],
+      ];
+
+      autoTable(doc, {
+        startY: 51,
+        head: [[
+          `${countryLabels.taxAuthorityShort} VAT Return Filing Breakdown`,
+          'Count',
+          `Taxable Base (${currencySymbol})`,
+          `Net VAT Impact (${currencySymbol})`,
+        ]],
+        body: returnSummaryRows,
+        foot: [[
+          isPayable
+            ? `NET VAT PAYABLE TO ${countryLabels.taxAuthorityShort} (Output VAT - Input VAT)`
+            : 'NET VAT REFUNDABLE / CARRY-FORWARD CREDIT',
+          String(metrics.totalTransactionCount),
+          `Sales: ${metrics.totalTaxableSales.toFixed(decimals)} | Input: ${metrics.totalTaxablePurchases.toFixed(decimals)}`,
+          `${metrics.netVatPayable >= 0 ? '' : '-'}${Math.abs(metrics.netVatPayable).toFixed(decimals)} ${currencySymbol}`,
+        ]],
+        theme: 'grid',
+        styles: {
+          fontSize: 7.5,
+          cellPadding: 1.7,
+          textColor: [30, 41, 59],
+        },
+        headStyles: {
+          fillColor: [15, 23, 42],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 7.5,
+        },
+        footStyles: {
+          fillColor: isPayable ? [254, 242, 242] : [240, 253, 244],
+          textColor: isPayable ? [153, 27, 27] : [22, 101, 52],
+          fontStyle: 'bold',
+          fontSize: 8,
+        },
+        columnStyles: {
+          0: { cellWidth: 'auto', fontStyle: 'bold' },
+          1: { cellWidth: 18, halign: 'center' },
+          2: { cellWidth: 54, halign: 'right' },
+          3: { cellWidth: 42, halign: 'right', fontStyle: 'bold' },
+        },
+        margin: { top: 51, right: 14, bottom: 20, left: 14 },
+      });
+
+      const registerStartY = ((doc as any).lastAutoTable?.finalY || 110) + 5;
+
+      // AutoTable: Itemized VAT Audit Register
       const tableRows = filteredRows.map((r, i) => {
         const signedVat = getSignedVatImpact(r);
         const typeText =
@@ -767,6 +1026,8 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
               : 'Sale (Output)'
             : r.type === 'purchase'
             ? 'Purchase (Input)'
+            : r.type === 'expense_vat'
+            ? 'Expense (Input)'
             : r.type === 'credit_note'
             ? 'Credit Note'
             : 'Debit Note';
@@ -776,6 +1037,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
           typeText,
           sanitizePdfText(formatDateTime(r.date)),
           sanitizePdfText(r.partyName) + (r.partyPhone ? ` (${sanitizePdfText(r.partyPhone)})` : ''),
+          sanitizePdfText(r.partyVatTrn || '-'),
           sanitizePdfText(r.paymentMethod),
           r.taxableBase.toFixed(decimals),
           `${r.vatRatePercent}%`,
@@ -791,6 +1053,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         '',
         '',
         '',
+        '',
         filteredRows.reduce((acc, r) => acc + (r.type === 'credit_note' ? -r.taxableBase : r.taxableBase), 0).toFixed(decimals),
         isVatEnabled ? `${defaultRate}%` : '0%',
         filteredRows.reduce((acc, r) => acc + getSignedVatImpact(r), 0).toFixed(decimals),
@@ -798,53 +1061,55 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       ];
 
       autoTable(doc, {
-        startY: 51,
+        startY: registerStartY,
         head: [[
           '#',
           'Ref / Bill No',
           'Type',
           'Date & Time',
           'Party Name (Customer / Supplier)',
+          'Party VAT TRN',
           'Payment',
           `Taxable (${currencySymbol})`,
           'Rate',
           `VAT Amt (${currencySymbol})`,
           `Gross (${currencySymbol})`,
         ]],
-        body: tableRows.length > 0 ? tableRows : [['-', 'No VAT transactions recorded in selected period', '-', '-', '-', '-', '0.000', isVatEnabled ? `${defaultRate}%` : '0%', '0.000', '0.000']],
+        body: tableRows.length > 0 ? tableRows : [['-', 'No VAT transactions recorded in selected period', '-', '-', '-', '-', '-', '0.000', isVatEnabled ? `${defaultRate}%` : '0%', '0.000', '0.000']],
         foot: tableRows.length > 0 ? [footRow] : undefined,
         theme: 'striped',
         styles: {
-          fontSize: 7.5,
-          cellPadding: 1.8,
+          fontSize: 7.2,
+          cellPadding: 1.7,
           textColor: [30, 41, 59],
         },
         headStyles: {
           fillColor: [30, 41, 59],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: 7.5,
+          fontSize: 7.2,
         },
         footStyles: {
           fillColor: [241, 245, 249],
           textColor: [15, 23, 42],
           fontStyle: 'bold',
-          fontSize: 8,
+          fontSize: 7.5,
         },
         columnStyles: {
           0: { cellWidth: 8, halign: 'center' },
-          1: { cellWidth: 26 },
-          2: { cellWidth: 25 },
-          3: { cellWidth: 32 },
+          1: { cellWidth: 24 },
+          2: { cellWidth: 23 },
+          3: { cellWidth: 29 },
           4: { cellWidth: 'auto' },
-          5: { cellWidth: 20, halign: 'center' },
-          6: { cellWidth: 24, halign: 'right' },
-          7: { cellWidth: 14, halign: 'center' },
-          8: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
-          9: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+          5: { cellWidth: 28 },
+          6: { cellWidth: 18, halign: 'center' },
+          7: { cellWidth: 21, halign: 'right' },
+          8: { cellWidth: 12, halign: 'center' },
+          9: { cellWidth: 21, halign: 'right', fontStyle: 'bold' },
+          10: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
         },
         didParseCell: (data) => {
-          if (data.section === 'body' && data.column.index === 8) {
+          if (data.section === 'body' && data.column.index === 9) {
             const raw = String(data.cell.raw || '');
             if (raw.startsWith('+')) {
               data.cell.styles.textColor = [5, 150, 105];
@@ -853,8 +1118,38 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             }
           }
         },
-        margin: { top: 51, right: 14, bottom: 20, left: 14 },
+        margin: { top: 20, right: 14, bottom: 22, left: 14 },
       });
+
+      // Auditor & Authorized Signatory Declaration Block at bottom of final page
+      let sigY = ((doc as any).lastAutoTable?.finalY || registerStartY + 20) + 10;
+      if (sigY + 26 > pageHeight - 14) {
+        doc.addPage();
+        sigY = 20;
+      }
+      doc.setDrawColor(203, 213, 225);
+      doc.setFillColor(248, 250, 252);
+      doc.roundedRect(14, sigY, pageWidth - 28, 22, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text('DECLARATION & AUDITOR VERIFICATION SIGN-OFF', 18, sigY + 5.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Prepared for ${countryLabels.taxAuthorityShort} VAT Return Filing & Audit Verification. Currency: ${currencySymbol}. Entity: ${cleanShopName} (${countryLabels.taxShort}: ${sanitizePdfText(vatTrn)}).`,
+        18,
+        sigY + 10.5
+      );
+      doc.setDrawColor(148, 163, 184);
+      doc.line(18, sigY + 18, 92, sigY + 18);
+      doc.line(110, sigY + 18, 184, sigY + 18);
+      doc.line(202, sigY + 18, pageWidth - 18, sigY + 18);
+      doc.setFontSize(6.8);
+      doc.text('Prepared By (Accountant)', 18, sigY + 21);
+      doc.text('Reviewed By (Tax Auditor)', 110, sigY + 21);
+      doc.text('Authorized Signatory & Company Stamp', 202, sigY + 21);
 
       // Page numbers & Footer on each page
       const pageCount = (doc as any).internal.getNumberOfPages();
@@ -1013,11 +1308,11 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       )}
 
       {/* =====================================================================
-          2. BAHRAIN NBR VAT DEDUCTION EQUATION & LEGAL COMPLIANCE BANNER
-             (Direct Answer: Customer Output VAT minus Supplier Input VAT)
+          2. NBR VAT INPUT/OUTPUT SUMMARY & RETURN STATEMENT
+             (Direct Answer: Customer Output VAT minus Supplier & Expense Input VAT)
           ===================================================================== */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 no-print space-y-4">
-        {/* Banner Title & Law citation */}
+        {/* Banner Title */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="flex items-start sm:items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -1028,22 +1323,22 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
                 <h2 className="text-sm font-extrabold text-slate-900">
                   {isBn
                     ? isBD
-                      ? 'বাংলাদেশ ভ্যাট আইন (মূসক): ইনপুট ভ্যাট রেয়াত ও সমন্বয় নীতি'
-                      : 'বাহরাইন ভ্যাট আইন: সাপ্লায়ার ভ্যাট সমন্বয় ও কর্তন নীতি'
+                      ? 'বাংলাদেশ মূসক: ইনপুট ভ্যাট রেয়াত ও সমন্বয় বিবরণী'
+                      : 'বাহরাইন NBR ভ্যাট: আউটপুট ও ইনপুট ভ্যাট সমন্বয় বিবরণী'
                     : isBD
-                    ? 'Bangladesh NBR VAT (Mushak) Deduction Mechanism (Input Tax Credit)'
-                    : 'Bahrain NBR VAT Deduction Mechanism (Input Tax Credit)'}
+                    ? 'Bangladesh NBR VAT (Mushak) Input Tax Credit & Net Calculation'
+                    : 'Bahrain NBR VAT Input Tax Credit & Net Return Summary'}
                 </h2>
                 <span className="text-[10px] bg-emerald-50 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-200">
                   {isBD
-                    ? isBn ? 'মূসক আইন ২০১২ • ধারা ৪৬ (Mushak 9.1)' : 'VAT & SD Act 2012 • Sec. 46'
-                    : isBn ? 'ধারা ৪১ ও ৪২ • NBR বিধি' : 'Decree-Law No. (48) Art. 41 & 42'}
+                    ? isBn ? 'মূসক ৯.১ • NBR রিটার্ন সামারি' : 'Mushak 9.1 • NBR Filing Ready'
+                    : isBn ? 'NBR রিটার্ন অডিট রেডি' : 'NBR VAT Filing Ready'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {isBn
-                  ? 'গ্রাহক থেকে নেওয়া ভ্যাট থেকে সরবরাহকারীকে প্রদত্ত ভ্যাট সম্পূর্ণ বিয়োগ (মাইনাস) হবে। NBR-কে শুধু নেট পার্থক্য দিতে হয়।'
-                  : 'VAT paid to suppliers on business purchases is deductible against VAT collected from customers.'}
+                  ? 'গ্রাহক থেকে নেওয়া ভ্যাট থেকে সরবরাহকারী এবং ভ্যাটযুক্ত খরচে প্রদত্ত ভ্যাট বিয়োগ (মাইনাস) হয়ে নিট প্রদেয় হিসাব হয়।'
+                  : 'VAT collected on sales minus recoverable VAT paid on supplier purchases and tax-billed operating expenses equals net VAT due.'}
               </p>
             </div>
           </div>
@@ -1054,7 +1349,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 self-start sm:self-auto border border-slate-200"
           >
             <FileText className="w-3.5 h-3.5 text-blue-600" />
-            <span>{isBn ? (showNbrReturnBreakdown ? 'NBR রিটার্ন বক্স লুকান' : 'অফিসিয়াল NBR রিটার্ন বক্স দেখুন') : (showNbrReturnBreakdown ? 'Hide NBR Boxes' : 'View NBR Return Boxes')}</span>
+            <span>{isBn ? (showNbrReturnBreakdown ? 'NBR রিটার্ন বক্স লুকান' : 'অফিসিয়াল NBR রিটার্ন বক্স দেখুন') : (showNbrReturnBreakdown ? 'Hide NBR Boxes' : 'View NBR Return Summary')}</span>
             {showNbrReturnBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>
@@ -1077,7 +1372,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
               <span className="text-xs font-bold text-emerald-700">{currencySymbol}</span>
             </div>
             <p className="text-[10px] text-emerald-800/80 mt-1">
-              {isBn ? `${metrics.salesCount}টি বিক্রয়ে সংগৃহীত কর` : `${metrics.salesCount} sales invoices collected`}
+              {isBn ? `${metrics.salesCount}টি বিক্রয়ে সংগৃহীত কর` : `${metrics.salesCount} sales invoices (${metrics.zeroRatedSalesCount} 0% VAT)`}
             </p>
           </div>
 
@@ -1091,12 +1386,12 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             </span>
           </div>
 
-          {/* Step 2: Input VAT (Paid to Suppliers - Deductible) */}
+          {/* Step 2: Input VAT (Paid to Suppliers & Tax-Billed Expenses) */}
           <div className="md:col-span-3 bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200/90 rounded-xl p-3.5 shadow-2xs">
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="font-bold text-blue-950 flex items-center gap-1">
                 <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-black">2</span>
-                <span>{isBn ? 'সাপ্লায়ারকে পরিশোধ' : 'Paid to Suppliers'}</span>
+                <span>{isBn ? 'সাপ্লায়ার ও খরচে প্রদত্ত' : 'Purchases & Expenses'}</span>
               </span>
               <span className="text-[10px] font-bold text-blue-800 bg-blue-100/80 px-1.5 py-0.5 rounded">
                 Input Tax Credit
@@ -1107,7 +1402,9 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
               <span className="text-xs font-bold text-blue-700">{currencySymbol}</span>
             </div>
             <p className="text-[10px] text-blue-800/80 mt-1">
-              {isBn ? `${metrics.purchasesCount}টি ক্রয় বিলে কর রেয়াত` : `${metrics.purchasesCount} purchase bills credit`}
+              {isBn
+                ? `${metrics.standardRatedPurchasesCount + metrics.zeroRatedPurchasesCount}টি ক্রয় ও ${metrics.expensesCount}টি খরচ`
+                : `${metrics.standardRatedPurchasesCount + metrics.zeroRatedPurchasesCount} purchases + ${metrics.expensesCount} expenses`}
             </p>
           </div>
 
@@ -1149,35 +1446,35 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             </div>
             <p className="text-[10px] text-slate-700 mt-1 font-semibold">
               {metrics.netVatPayable >= 0
-                ? (isBn ? 'রিটার্ন দাখিলের সময় পরিশোধ করতে হবে' : 'Due for payment with tax return')
-                : (isBn ? 'NBR থেকে ফেরতযোগ্য বা ক্রেডিট সংরক্ষিত' : 'Refundable / carry-forward credit')}
+                ? (isBn ? 'রিটার্ন দাখিলের সময় পরিশোধযোগ্য' : 'Due for payment with tax return')
+                : (isBn ? 'পরবর্তী রিটার্নে ক্রেডিট/রিফান্ড সমন্বয়' : 'Refundable / carry-forward credit')}
             </p>
           </div>
         </div>
 
-        {/* Clear Bengali Explanation Box */}
+        {/* Clear Operational Summary Box (No Statutory Citations) */}
         <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs text-amber-950 flex items-start gap-2.5">
           <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
           <div className="leading-relaxed text-[11.5px]">
             <span className="font-extrabold text-amber-900">
               {isBn
-                ? isBD ? 'বাংলাদেশ ভ্যাট (মূসক) আইনের স্পষ্ট নিয়ম:' : 'বাহরাইন ভ্যাট আইনের স্পষ্ট নিয়ম:'
-                : isBD ? 'Bangladesh NBR (Mushak) Legal Summary:' : 'Bahrain NBR Legal Summary:'}
+                ? 'অডিট ও রিটার্ন সমন্বয় সারসংক্ষেপ:'
+                : 'NBR Audit & Return Calculation Summary:'}
             </span>{' '}
             {isBn ? (
               <>
-                কাস্টমার থেকে নেওয়া সম্পূর্ণ ভ্যাট NBR-কে দিতে হবে <strong>না</strong>। আপনি মালামাল কেনার সময় সরবরাহকারীকে (সাপ্লায়ার) যে ভ্যাট পরিশোধ করেছেন, আইন অনুযায়ী তা <strong>আউটপুট ভ্যাট থেকে সম্পূর্ণ বিয়োগ (মাইনাস) হবে</strong>। NBR-কে শুধু অবশিষ্ট নেট পার্থক্য প্রদান করতে হয়। আর মাল কেনা বেশি হয়ে ইনপুট ভ্যাট বড় হলে, NBR আপনাকে সেই টাকা ফেরত (Refund) দিবে অথবা পরবর্তী {isBD ? 'মূসক রিটার্নের' : 'কোয়ার্টারের'} জন্য ভ্যাট ক্রেডিট হিসেবে জমা রাখবে।
+                কাস্টমার থেকে নেওয়া মোট আউটপুট ভ্যাট থেকে স্টক ক্রয় ও ভ্যাটযুক্ত দোকান খরচের (যেমন ভাড়া, ইন্টারনেট, কুরিয়ার বিল) ইনপুট ভ্যাট <strong>বিয়োগ</strong> করে শুধুমাত্র অবশিষ্ট নিট ভ্যাট {countryLabels.taxAuthorityShort}-এ জমা দিতে হয়। ইনপুট ভ্যাট বেশি হলে তা ক্রেডিট বা রিফান্ড হিসেবে সংরক্ষিত থাকে।
               </>
             ) : (
               <>
-                Under {isBD ? 'Bangladesh VAT Law (Mushak)' : 'Bahrain VAT Law'}, businesses do not pay the full customer VAT to the NBR. The VAT you already paid to registered suppliers is an <strong>Input Tax Credit</strong> and is <strong>deducted (subtracted)</strong> from the Output VAT you collected. Only the remaining net balance is paid to the NBR.
+                Total Output VAT collected on sales (net of Credit Notes) minus Recoverable Input VAT paid on supplier stock purchases and tax-billed operating expenses (net of Debit Notes) equals the Net VAT Payable to the {countryLabels.taxAuthorityShort}. Excess Input VAT carries forward as refundable credit.
               </>
             )}
           </div>
         </div>
 
         {/* =====================================================================
-            NBR OFFICIAL VAT RETURN BREAKDOWN SIMULATION (BOX 1 TO BOX 12)
+            NBR OFFICIAL VAT RETURN BREAKDOWN STATEMENT
             ===================================================================== */}
         {showNbrReturnBreakdown && (
           <div className="mt-3 p-4 bg-slate-900 text-white rounded-xl space-y-3.5 border border-slate-800 animate-in fade-in duration-200">
@@ -1187,11 +1484,11 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                   {isBn
                     ? isBD
-                      ? 'অফিসিয়াল মূসক-৯.১ (NBR) ভ্যাট রিটার্ন সিমুলেশন'
-                      : 'অফিসিয়াল NBR ভ্যাট রিটার্ন ফর্ম সিমুলেশন (Box 1 - Box 12)'
+                      ? 'অফিসিয়াল মূসক-৯.১ (NBR) ভ্যাট রিটার্ন বিবরণী'
+                      : 'অফিসিয়াল NBR ভ্যাট রিটার্ন বিবরণী'
                     : isBD
-                    ? 'Bangladesh NBR Mushak-9.1 VAT Return Simulation'
-                    : 'Kingdom of Bahrain NBR VAT Return Simulation'}
+                    ? 'Bangladesh NBR Mushak-9.1 VAT Return Statement'
+                    : 'Kingdom of Bahrain NBR VAT Return Statement'}
                 </span>
               </div>
               <span className="text-[10px] text-slate-400 font-mono">
@@ -1200,67 +1497,83 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              {/* Section 1: Sales / Supplies (Boxes 1-6) */}
+              {/* Section 1: Sales / Outward Supplies */}
               <div className="bg-slate-800/80 rounded-lg p-3 space-y-2 border border-slate-700">
                 <div className="text-[11px] font-bold text-emerald-400 uppercase tracking-wide flex items-center justify-between">
                   <span>1. Sales / Outward Supplies (المبيعات)</span>
-                  <span className="text-[10px] text-slate-400">Box 1-6</span>
+                  <span className="text-[10px] text-slate-400">{metrics.salesCount} invoices</span>
                 </div>
                 <div className="space-y-1.5 font-mono text-[11px]">
                   <div className="flex justify-between py-1 border-b border-slate-700/60">
-                    <span className="text-slate-300">Box 1: Standard Domestic Sales ({isVatEnabled ? defaultRate : 0}%):</span>
-                    <span className="text-white font-bold">{metrics.totalTaxableSales.toFixed(decimals)} {currencySymbol}</span>
+                    <span className="text-slate-300">Standard Domestic Sales ({isVatEnabled ? defaultRate : 0}%):</span>
+                    <span className="text-white font-bold">{metrics.standardRatedTaxableSales.toFixed(decimals)} {currencySymbol}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-700/60">
+                    <span className="text-slate-300">Zero-Rated / Non-VAT Sales (0%):</span>
+                    <span className="text-slate-200 font-bold">{metrics.zeroRatedOrNonVatSales.toFixed(decimals)} {currencySymbol}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-700/60">
+                    <span className="text-slate-300">Less: Credit Notes ({metrics.creditNoteCount}):</span>
+                    <span className="text-amber-300 font-bold">-{metrics.creditNoteVatAdjustment.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-700/60 text-emerald-300 font-bold">
-                    <span>Box 1 VAT: Output Tax Due:</span>
+                    <span>Net Output Tax Due:</span>
                     <span>+{metrics.totalOutputVat.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                   <div className="flex justify-between py-1 text-slate-400 text-[10px]">
-                    <span>Total Standard Domestic Supplies:</span>
+                    <span>Total Gross Sales Turnover:</span>
                     <span>{metrics.totalGrossSales.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Section 2: Purchases / Inward Supplies (Boxes 7-10) */}
+              {/* Section 2: Purchases & Recoverable Expenses */}
               <div className="bg-slate-800/80 rounded-lg p-3 space-y-2 border border-slate-700">
                 <div className="text-[11px] font-bold text-blue-400 uppercase tracking-wide flex items-center justify-between">
-                  <span>2. Purchases / Deductible Inward Supplies (المشتريات)</span>
-                  <span className="text-[10px] text-slate-400">Box 7-10</span>
+                  <span>2. Purchases &amp; Expenses (المشتريات والمصروفات)</span>
+                  <span className="text-[10px] text-slate-400">{metrics.purchasesCount} entries</span>
                 </div>
                 <div className="space-y-1.5 font-mono text-[11px]">
                   <div className="flex justify-between py-1 border-b border-slate-700/60">
-                    <span className="text-slate-300">Box 7: Standard Domestic Purchases ({isVatEnabled ? defaultRate : 0}%):</span>
-                    <span className="text-white font-bold">{metrics.totalTaxablePurchases.toFixed(decimals)} {currencySymbol}</span>
+                    <span className="text-slate-300">Standard Stock Purchases ({metrics.standardRatedPurchasesCount}):</span>
+                    <span className="text-white font-bold">{metrics.standardRatedTaxablePurchases.toFixed(decimals)} {currencySymbol}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-700/60">
+                    <span className="text-slate-300">Recoverable Expenses ({metrics.expensesCount}):</span>
+                    <span className="text-cyan-300 font-bold">{metrics.recoverableExpensesBase.toFixed(decimals)} {currencySymbol} (VAT: -{metrics.recoverableExpensesVat.toFixed(decimals)})</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-700/60">
+                    <span className="text-slate-300">Zero-Rated Purchases / Debit Notes:</span>
+                    <span className="text-slate-200 font-bold">{metrics.zeroRatedOrNonVatPurchases.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-700/60 text-blue-300 font-bold">
-                    <span>Box 7 VAT: Recoverable Input Tax:</span>
+                    <span>Net Recoverable Input Tax:</span>
                     <span>-{metrics.totalInputVat.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                   <div className="flex justify-between py-1 text-slate-400 text-[10px]">
-                    <span>Total Supplier Purchases Cost:</span>
+                    <span>Total Purchases &amp; Taxed Expenses Cost:</span>
                     <span>{metrics.totalGrossPurchases.toFixed(decimals)} {currencySymbol}</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Section 3: Net Tax Calculation (Boxes 11-13) */}
+            {/* Section 3: Net Tax Calculation */}
             <div className="bg-gradient-to-r from-slate-800 to-slate-850 rounded-lg p-3 border border-slate-700 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono">
               <div className="space-y-0.5">
                 <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Box 11: Total Output Tax Due: +{metrics.totalOutputVat.toFixed(decimals)} {currencySymbol}</span>
+                  <span>Total Net Output VAT: +{metrics.totalOutputVat.toFixed(decimals)} {currencySymbol}</span>
                 </div>
                 <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
                   <Minus className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Box 12: Total Recoverable Input Tax: -{metrics.totalInputVat.toFixed(decimals)} {currencySymbol}</span>
+                  <span>Total Recoverable Input VAT: -{metrics.totalInputVat.toFixed(decimals)} {currencySymbol}</span>
                 </div>
               </div>
 
               <div className="text-right bg-slate-950 px-4 py-2 rounded-lg border border-slate-700 w-full sm:w-auto">
                 <span className="text-[10px] text-slate-400 uppercase tracking-wide block">
-                  {metrics.netVatPayable >= 0 ? `Box 13: Net VAT Due to ${countryLabels.taxAuthorityShort}` : 'Box 13: Net VAT Refundable / Credit'}
+                  {metrics.netVatPayable >= 0 ? `Net VAT Due to ${countryLabels.taxAuthorityShort}` : 'Net VAT Refundable / Credit'}
                 </span>
                 <span className={`text-base font-black ${metrics.netVatPayable >= 0 ? 'text-emerald-400' : 'text-purple-400'}`}>
                   {metrics.netVatPayable >= 0 ? '+' : ''}{metrics.netVatPayable.toFixed(decimals)} {currencySymbol}
@@ -1545,11 +1858,11 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
         <div className="text-[9.5px] text-slate-600 bg-slate-100 p-2 rounded border border-slate-200">
           {isBD ? (
             <>
-              <strong>Bangladesh NBR VAT Law Compliance (VAT &amp; SD Act 2012, Sec. 46):</strong> Net VAT Due equals Total Output Tax on supplies minus Recoverable Input Tax Credit on registered supplier purchases.
+              <strong>Bangladesh NBR Return Statement:</strong> Net VAT Due equals Total Output Tax collected on sales (net of Credit Notes) minus Recoverable Input Tax paid on supplier purchases and tax-billed expenses (net of Debit Notes).
             </>
           ) : (
             <>
-              <strong>Bahrain VAT Law Compliance (Decree-Law No. 48 of 2018, Art. 41 &amp; 42):</strong> Net VAT Due equals Total Output Tax on supplies minus Recoverable Input Tax on registered supplier purchases.
+              <strong>Bahrain NBR Return Statement:</strong> Net VAT Due equals Total Output Tax collected on sales (net of Credit Notes) minus Recoverable Input Tax paid on supplier purchases and tax-billed expenses (net of Debit Notes).
             </>
           )}
         </div>
@@ -1687,6 +2000,11 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
                           <ArrowDownLeft className="w-3 h-3" />
                           <span>Purchase (Input)</span>
                         </span>
+                      ) : row.type === 'expense_vat' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-800 border border-cyan-200 flex items-center gap-1 w-max">
+                          <ArrowDownLeft className="w-3 h-3" />
+                          <span>Expense (Input)</span>
+                        </span>
                       ) : row.type === 'credit_note' ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1 w-max">
                           <ArrowDownLeft className="w-3 h-3" />
@@ -1708,9 +2026,12 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
                     {/* Party */}
                     <td className="p-3">
                       <div className="font-bold text-slate-900">{row.partyName}</div>
-                      {row.partyPhone && (
-                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {row.partyPhone}
+                      {(row.partyPhone || row.partyVatTrn) && (
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5 flex flex-wrap items-center gap-2">
+                          {row.partyPhone && <span>{row.partyPhone}</span>}
+                          {row.partyVatTrn && (
+                            <span className="text-emerald-700 font-semibold">TRN: {row.partyVatTrn}</span>
+                          )}
                         </div>
                       )}
                       {row.auditStatusBadge && (
@@ -1827,13 +2148,19 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500">Transaction Type:</span>
                 <span className="font-bold uppercase">
-                  {selectedTransaction.type === 'sale' ? 'Sales (Output VAT)' : 'Purchase (Input VAT)'}
+                  {formatRowTypeLabel(selectedTransaction)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500">Party Name:</span>
                 <span className="font-bold text-slate-900">{selectedTransaction.partyName}</span>
               </div>
+              {selectedTransaction.partyVatTrn && (
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Counterparty VAT TRN:</span>
+                  <span className="font-mono font-bold text-emerald-700">{selectedTransaction.partyVatTrn}</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <span className="text-slate-500">Date &amp; Time:</span>
                 <span className="font-mono text-slate-700">{formatDateTime(selectedTransaction.date)}</span>

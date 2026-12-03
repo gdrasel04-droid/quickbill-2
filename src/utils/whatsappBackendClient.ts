@@ -4,7 +4,12 @@ import {
   RepairJob,
   ShopSettings,
 } from '../types';
-import { generateWhatsAppInvoiceText, formatCurrency } from './helpers';
+import {
+  formatCurrency,
+  generateWhatsAppInvoiceText,
+  generateWhatsAppPurchaseText,
+  generateWhatsAppRepairText,
+} from './helpers';
 import {
   createInstantInvoiceCanvas,
   preloadLogoImage,
@@ -99,6 +104,17 @@ export function resolveEffectiveWhatsAppBackendInfo(customBackendUrl?: string): 
 }
 
 let cachedLocalEngineAvailable: { checkedAt: number; ok: boolean } | null = null;
+const UNAVAILABLE_STATIC_BACKEND = '__STATIC_NO_BACKEND__';
+
+function isStaticHostingHostname(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase();
+  return (
+    host.endsWith('.netlify.app') ||
+    host.endsWith('.vercel.app') ||
+    host.endsWith('.pages.dev') ||
+    host.endsWith('.workers.dev')
+  );
+}
 
 async function resolveDynamicWhatsAppApiBaseUrl(customBackendUrl?: string): Promise<string> {
   const info = resolveEffectiveWhatsAppBackendInfo(customBackendUrl);
@@ -106,14 +122,10 @@ async function resolveDynamicWhatsAppApiBaseUrl(customBackendUrl?: string): Prom
 
   if (typeof window !== 'undefined') {
     const host = (window.location?.hostname || '').toLowerCase();
-    const isStaticHost =
-      host.endsWith('.netlify.app') ||
-      host.endsWith('.vercel.app') ||
-      host.endsWith('.pages.dev');
-    if (isStaticHost) {
+    if (isStaticHostingHostname(host)) {
       const now = Date.now();
       if (cachedLocalEngineAvailable && now - cachedLocalEngineAvailable.checkedAt < 5000) {
-        return cachedLocalEngineAvailable.ok ? 'http://127.0.0.1:3777' : '';
+        return cachedLocalEngineAvailable.ok ? 'http://127.0.0.1:3777' : UNAVAILABLE_STATIC_BACKEND;
       }
       try {
         const controller = new AbortController();
@@ -130,9 +142,42 @@ async function resolveDynamicWhatsAppApiBaseUrl(customBackendUrl?: string): Prom
       } catch {
         cachedLocalEngineAvailable = { checkedAt: now, ok: false };
       }
+      return UNAVAILABLE_STATIC_BACKEND;
     }
   }
   return '';
+}
+
+const STATIC_HOST_ERROR_MSG =
+  'Static web hosting cannot run WhatsApp QR directly. Open via Quick BILL POS Desktop App or enter a Backend URL.';
+
+const latestStatusByShop = new Map<string, WhatsAppBackendStatusResponse>();
+const statusListeners = new Set<(status: WhatsAppBackendStatusResponse) => void>();
+
+function notifyStatusListeners(status: WhatsAppBackendStatusResponse): void {
+  latestStatusByShop.set(status.shopId, status);
+  statusListeners.forEach((cb) => {
+    try {
+      cb(status);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function getCachedWhatsAppBackendStatus(
+  shopId?: string
+): WhatsAppBackendStatusResponse | null {
+  return latestStatusByShop.get(resolveShopId(shopId)) || null;
+}
+
+export function subscribeWhatsAppBackendStatus(
+  listener: (status: WhatsAppBackendStatusResponse) => void
+): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
 }
 
 async function parseErrorResponse(res: Response): Promise<string> {
@@ -148,9 +193,9 @@ async function parseErrorResponse(res: Response): Promise<string> {
     if (
       res.status === 404 &&
       typeof window !== 'undefined' &&
-      window.location?.hostname?.endsWith('.netlify.app')
+      isStaticHostingHostname(window.location?.hostname || '')
     ) {
-      return 'Netlify static web cannot host WhatsApp QR directly. Open via Quick BILL POS Desktop App (shortcut) or enter a Backend URL.';
+      return STATIC_HOST_ERROR_MSG;
     }
     return `HTTP ${res.status}: ${text.slice(0, 140)}`;
   } catch {
@@ -164,6 +209,9 @@ export async function getWhatsAppBackendStatus(
 ): Promise<WhatsAppBackendStatusResponse> {
   const sid = resolveShopId(shopId);
   const base = await resolveDynamicWhatsAppApiBaseUrl(customBackendUrl);
+  if (base === UNAVAILABLE_STATIC_BACKEND) {
+    throw new Error(STATIC_HOST_ERROR_MSG);
+  }
   const res = await fetch(`${base}/api/whatsapp/status?shopId=${encodeURIComponent(sid)}`, {
     method: 'GET',
     headers: {
@@ -174,7 +222,9 @@ export async function getWhatsAppBackendStatus(
   if (!res.ok) {
     throw new Error(await parseErrorResponse(res));
   }
-  return (await res.json()) as WhatsAppBackendStatusResponse;
+  const data = (await res.json()) as WhatsAppBackendStatusResponse;
+  notifyStatusListeners(data);
+  return data;
 }
 
 export async function connectWhatsAppBackend(
@@ -184,6 +234,9 @@ export async function connectWhatsAppBackend(
 ): Promise<WhatsAppBackendStatusResponse> {
   const sid = resolveShopId(shopId);
   const base = await resolveDynamicWhatsAppApiBaseUrl(customBackendUrl);
+  if (base === UNAVAILABLE_STATIC_BACKEND) {
+    throw new Error(STATIC_HOST_ERROR_MSG);
+  }
   const res = await fetch(`${base}/api/whatsapp/connect`, {
     method: 'POST',
     headers: {
@@ -196,7 +249,9 @@ export async function connectWhatsAppBackend(
   if (!res.ok) {
     throw new Error(await parseErrorResponse(res));
   }
-  return (await res.json()) as WhatsAppBackendStatusResponse;
+  const data = (await res.json()) as WhatsAppBackendStatusResponse;
+  notifyStatusListeners(data);
+  return data;
 }
 
 export async function disconnectWhatsAppBackend(
@@ -205,6 +260,9 @@ export async function disconnectWhatsAppBackend(
 ): Promise<WhatsAppBackendStatusResponse> {
   const sid = resolveShopId(shopId);
   const base = await resolveDynamicWhatsAppApiBaseUrl(customBackendUrl);
+  if (base === UNAVAILABLE_STATIC_BACKEND) {
+    throw new Error(STATIC_HOST_ERROR_MSG);
+  }
   const res = await fetch(`${base}/api/whatsapp/disconnect`, {
     method: 'POST',
     headers: {
@@ -217,7 +275,66 @@ export async function disconnectWhatsAppBackend(
   if (!res.ok) {
     throw new Error(await parseErrorResponse(res));
   }
-  return (await res.json()) as WhatsAppBackendStatusResponse;
+  const data = (await res.json()) as WhatsAppBackendStatusResponse;
+  notifyStatusListeners(data);
+  return data;
+}
+
+const activeAutoConnectRuns = new Map<string, Promise<WhatsAppBackendStatusResponse | null>>();
+
+/**
+ * Quietly wakes & auto-connects any previously QR-linked WhatsApp session on app startup
+ * or shop switch without requiring the user to open Settings or click Generate/Reconnect QR.
+ */
+export async function ensureWhatsAppAutoConnected(
+  shopId?: string,
+  customBackendUrl?: string
+): Promise<WhatsAppBackendStatusResponse | null> {
+  const sid = resolveShopId(shopId);
+  const existingRun = activeAutoConnectRuns.get(sid);
+  if (existingRun) return existingRun;
+
+  const task = (async (): Promise<WhatsAppBackendStatusResponse | null> => {
+    try {
+      const base = await resolveDynamicWhatsAppApiBaseUrl(customBackendUrl);
+      if (base === UNAVAILABLE_STATIC_BACKEND) {
+        return null;
+      }
+
+      let current = await getWhatsAppBackendStatus(sid, customBackendUrl);
+      if (current.status === 'connected') return current;
+      if (!current.hasSavedCreds) return current;
+
+      if (current.status === 'disconnected' || current.status === 'error') {
+        current = await connectWhatsAppBackend(sid, false, customBackendUrl);
+        if (current.status === 'connected') return current;
+      }
+
+      // Poll briefly while Baileys finishes handshake so status turns 'connected' immediately
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        current = await getWhatsAppBackendStatus(sid, customBackendUrl);
+        if (
+          current.status === 'connected' ||
+          current.status === 'qr_ready' ||
+          !current.hasSavedCreds
+        ) {
+          return current;
+        }
+        if (current.status === 'error' && i >= 4) {
+          return current;
+        }
+      }
+      return current;
+    } catch {
+      return null;
+    } finally {
+      activeAutoConnectRuns.delete(sid);
+    }
+  })();
+
+  activeAutoConnectRuns.set(sid, task);
+  return task;
 }
 
 /**
@@ -245,6 +362,14 @@ export async function sendCustomWhatsAppViaBackend(params: {
 
   try {
     const base = await resolveDynamicWhatsAppApiBaseUrl(params.backendUrl);
+    if (base === UNAVAILABLE_STATIC_BACKEND) {
+      if (shouldBanner) emitWhatsAppBanner({ ok: false, detail: `${phone} • ${STATIC_HOST_ERROR_MSG}` });
+      return {
+        success: false,
+        notConnected: true,
+        error: STATIC_HOST_ERROR_MSG,
+      };
+    }
     const res = await fetch(`${base}/api/whatsapp/send-invoice`, {
       method: 'POST',
       headers: {
@@ -400,7 +525,7 @@ export async function sendRepairViaWhatsAppBackend(params: {
   const targetPhone = (params.phoneOverride || params.repair.customerPhone || '').trim();
   const caption =
     (params.caption || '').trim() ||
-    `Hello ${params.repair.customerName}, this is ${params.settings.shopName}. Your repair device (${params.repair.deviceModel}, Token: ${params.repair.id}) status: ${params.repair.status}. Due balance: ${formatCurrency(params.repair.dueAmount || 0, params.settings.currency)}. Contact: ${params.settings.phone || '—'}`;
+    generateWhatsAppRepairText(params.repair, params.settings);
 
   let imageBase64: string | undefined;
   try {
@@ -452,7 +577,7 @@ export async function sendPurchaseViaWhatsAppBackend(params: {
 
   const caption =
     (params.caption || '').trim() ||
-    `*${params.settings.shopName}* — Purchase Voucher #${params.purchase.id}\nParty: ${params.purchase.supplierName}\nTotal: ${formatCurrency(totalAmt, params.settings.currency)} | Paid: ${formatCurrency(paidAmt, params.settings.currency)}${dueAmt > 0.001 ? ` | Due: ${formatCurrency(dueAmt, params.settings.currency)}` : ''}\nItems: ${(params.purchase.items || []).length}\nThank you!`;
+    generateWhatsAppPurchaseText(params.purchase, params.settings);
 
   let imageBase64: string | undefined;
   try {

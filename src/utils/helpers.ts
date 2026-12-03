@@ -1,4 +1,4 @@
-import { Invoice, ShopCountry, ShopSettings } from '../types';
+import { Invoice, PurchaseRecord, RepairJob, ShopCountry, ShopSettings } from '../types';
 
 export const getCurrencyDecimals = (currency?: string): number => {
   const raw = (currency || 'BHD').trim();
@@ -290,6 +290,99 @@ export const formatWhatsAppPhoneNumber = (phone: string): string => {
   return clean;
 };
 
+export const DEFAULT_WHATSAPP_CORE_TEMPLATE = `Greetings from {shop_name}
+We are pleased to have you as a valuable customer. Please find the details of your transaction.
+
+{transaction_title} : ({invoice_id})
+Original Date: {date}
+Invoice Amount: {amount}
+Balance: {balance}{warranty_log}
+
+Thanks for doing business with us.
+Regards,
+{shop_name}`;
+
+export const resolveInvoiceTransactionTitle = (
+  invoice: Partial<Invoice>,
+  settings: ShopSettings
+): string => {
+  const isVatEnabled = Boolean(
+    settings.enableVat ||
+      (Number(invoice.tax) || 0) > 0 ||
+      Boolean((invoice as { isVatInvoice?: boolean }).isVatInvoice)
+  );
+  if (invoice.invoiceStatus === 'Returned') {
+    return isVatEnabled ? 'Tax Credit / Sales Return' : 'Sales Return';
+  }
+  if (invoice.invoiceStatus === 'Cancelled') {
+    return 'Cancelled Invoice';
+  }
+  return isVatEnabled ? 'Tax Invoice' : 'Sale Invoice';
+};
+
+export const formatWhatsAppCoreMessage = (params: {
+  template?: string;
+  shopName: string;
+  transactionTitle: string;
+  recordId: string;
+  dateLabel: string;
+  amountLabel: string;
+  balanceLabel: string;
+  warrantyLogSection?: string;
+  settings?: ShopSettings;
+}): string => {
+  const rawTemplate = (params.template || '').trim();
+  const baseTemplate = (rawTemplate || DEFAULT_WHATSAPP_CORE_TEMPLATE).replace(
+    /\{transaction_title\}\s*\(\{invoice_id\}\)\s*:/gi,
+    '{transaction_title} : ({invoice_id})'
+  );
+
+  let core = baseTemplate
+    .replace(/\{shop_name\}/gi, params.shopName)
+    .replace(/\{transaction_title\}/gi, params.transactionTitle)
+    .replace(/\{invoice_id\}/gi, params.recordId)
+    .replace(/\{date\}/gi, params.dateLabel)
+    .replace(/\{amount\}/gi, params.amountLabel)
+    .replace(/\{balance\}/gi, params.balanceLabel)
+    .replace(/\{warranty_log\}/gi, params.warrantyLogSection || '');
+
+  // If an edited template omitted {transaction_title} and left literal "Sale Invoice" / "Tax Invoice",
+  // keep transaction title automatic for Purchase / Repair / VAT invoices.
+  if (!/\{transaction_title\}/i.test(baseTemplate)) {
+    core = core.replace(
+      /^(Sale Invoice|Tax Invoice|Purchase Invoice|Repair Ticket)\b/gm,
+      params.transactionTitle
+    );
+  }
+
+  // Normalize any saved legacy line like "Sale Invoice (INV-2026-0001) :" -> "Sale Invoice : (INV-2026-0001)"
+  core = core.replace(
+    /^((?:Sale Invoice|Tax Invoice|Tax Credit \/ Sales Return|Sales Return|Cancelled Invoice|Purchase Invoice|Repair Ticket))\s*\(([^)]+)\)\s*:\s*$/gm,
+    '$1 : ($2)'
+  );
+
+  // If custom template didn't include {warranty_log} but claims exist, append cleanly after Balance line
+  if (params.warrantyLogSection && !/\{warranty_log\}/i.test(baseTemplate)) {
+    const balanceLineRegex = /(^.*Balance:.*$)/m;
+    if (balanceLineRegex.test(core)) {
+      core = core.replace(balanceLineRegex, `$1${params.warrantyLogSection}`);
+    } else {
+      core = `${core}${params.warrantyLogSection}`;
+    }
+  }
+
+  const parts: string[] = [];
+  if (params.settings?.whatsappHeader?.trim()) {
+    parts.push(params.settings.whatsappHeader.trim());
+  }
+  parts.push(core.trim());
+  if (params.settings?.whatsappFooter?.trim()) {
+    parts.push(params.settings.whatsappFooter.trim());
+  }
+
+  return parts.join('\n\n');
+};
+
 export const generateWhatsAppInvoiceText = (
   invoice: Invoice,
   settings: ShopSettings
@@ -298,7 +391,7 @@ export const generateWhatsAppInvoiceText = (
   const invoiceAmount = formatCurrency(invoice.total, settings.currency);
   const due = Math.max(0, +(invoice.total - (invoice.paidAmount || 0)).toFixed(3));
   const transactionBalance = formatCurrency(due, settings.currency);
-  const transactionType = 'Sale Invoice';
+  const transactionTitle = resolveInvoiceTransactionTitle(invoice, settings);
 
   const claims = Array.isArray(invoice.warrantyClaims) ? invoice.warrantyClaims : [];
   const warrantyClaimSection =
@@ -315,28 +408,68 @@ ${claims
   .join('\n')}`
       : '';
 
-  const coreMessage = `Greetings from ${firmName}
-We are pleased to have you as a valuable customer. Please find the details of your transaction.
+  return formatWhatsAppCoreMessage({
+    template: settings.whatsappCoreTemplate,
+    shopName: firmName,
+    transactionTitle,
+    recordId: invoice.id,
+    dateLabel: formatDate(invoice.date),
+    amountLabel: invoiceAmount,
+    balanceLabel: transactionBalance,
+    warrantyLogSection: warrantyClaimSection,
+    settings,
+  });
+};
 
-${transactionType} (${invoice.id}) :
-Original Sale Date: ${formatDate(invoice.date)}
-Invoice Amount: ${invoiceAmount} 
-Balance: ${transactionBalance}${warrantyClaimSection}  
+export const generateWhatsAppPurchaseText = (
+  purchase: PurchaseRecord,
+  settings: ShopSettings
+): string => {
+  const firmName = settings.shopName || 'Bulbul Phones & Electronics';
+  const totalAmt = Number(purchase.totalAmount) || 0;
+  const paidAmt =
+    typeof purchase.paidAmount === 'number' ? purchase.paidAmount : totalAmt;
+  const dueAmt =
+    typeof purchase.dueAmount === 'number'
+      ? purchase.dueAmount
+      : Math.max(0, +(totalAmt - paidAmt).toFixed(3));
 
-Thanks for doing business with us.
-Regards,
-${firmName}`;
+  return formatWhatsAppCoreMessage({
+    template: settings.whatsappCoreTemplate,
+    shopName: firmName,
+    transactionTitle: 'Purchase Invoice',
+    recordId: purchase.id,
+    dateLabel: formatDate(purchase.date),
+    amountLabel: formatCurrency(totalAmt, settings.currency),
+    balanceLabel: formatCurrency(dueAmt, settings.currency),
+    settings,
+  });
+};
 
-  const parts: string[] = [];
-  if (settings.whatsappHeader?.trim()) {
-    parts.push(settings.whatsappHeader.trim());
-  }
-  parts.push(coreMessage);
-  if (settings.whatsappFooter?.trim()) {
-    parts.push(settings.whatsappFooter.trim());
-  }
+export const generateWhatsAppRepairText = (
+  repair: RepairJob,
+  settings: ShopSettings
+): string => {
+  const firmName = settings.shopName || 'Bulbul Phones & Electronics';
+  const est = Number(repair.estimatedCost) || 0;
+  const adv = Number(repair.advancePaid) || 0;
+  const due =
+    typeof repair.dueAmount === 'number'
+      ? repair.dueAmount
+      : Math.max(0, +(est - adv).toFixed(3));
+  const detailLine = `\nDevice: ${repair.deviceModel || 'Device'} | Status: ${repair.status || 'Received'}`;
 
-  return parts.join('\n\n');
+  return formatWhatsAppCoreMessage({
+    template: settings.whatsappCoreTemplate,
+    shopName: firmName,
+    transactionTitle: 'Repair Ticket',
+    recordId: repair.id,
+    dateLabel: formatDate(repair.receivedDate),
+    amountLabel: formatCurrency(est, settings.currency),
+    balanceLabel: formatCurrency(due, settings.currency),
+    warrantyLogSection: detailLine,
+    settings,
+  });
 };
 
 export const isNativefierOrElectron = (): boolean => {

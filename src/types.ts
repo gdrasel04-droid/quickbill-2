@@ -155,6 +155,7 @@ export interface Invoice {
   id: string; // e.g. INV-2026-1001
   customerName: string;
   customerPhone: string;
+  customerVatTrn?: string;
   date: string; // ISO string
   items: SaleItem[];
   subtotal: number;
@@ -223,6 +224,12 @@ export interface ShopExpense {
   paymentMethod?: PaymentMethod; // Defaults to 'Cash'
   bankAccountId?: string;
   bankName?: string;
+  taxableAmount?: number; // Net base before VAT (optional)
+  vatRatePercent?: number; // e.g. 10 for standard Bahrain VAT (optional)
+  vatAmount?: number; // Recoverable Input VAT paid on bill (optional)
+  supplierName?: string; // Vendor/utility name for VAT audit register (optional)
+  supplierVatTrn?: string; // 15-digit Supplier VAT TRN (optional)
+  receiptRef?: string; // Tax Invoice / Receipt Reference No (optional)
   notes?: string;
   createdAt: string;
 }
@@ -310,6 +317,7 @@ export interface ShopSettings {
   whatsAppTargetApp?: 'desktop' | 'web'; // Preferred WhatsApp app/web
   whatsappHeader?: string; // Optional custom note placed before the WhatsApp transaction message
   whatsappFooter?: string; // Optional custom note placed after the WhatsApp transaction message
+  whatsappCoreTemplate?: string; // Super-Admin-editable core transaction message template
   invoiceStartNumber?: number; // Starting sequential invoice number (default: 1)
   nextInvoiceSeq?: number; // Current sequential invoice pointer
   language?: 'en' | 'bn'; // System display language (en: English, bn: বাংলা)
@@ -482,6 +490,7 @@ export interface CustomerRecord {
   email?: string;
   address?: string;
   cprOrCr?: string; // Bahrain CPR or Commercial Registration
+  vatTrn?: string; // Optional Customer / B2B VAT TRN (15 digits)
   customerType?: 'Retail' | 'Wholesale' | 'VIP' | 'Corporate';
   openingBalance?: number; // Starting due in BHD
   creditLimit?: number; // Maximum allowed due in BHD
@@ -637,6 +646,7 @@ export interface PurchaseRecord {
   id: string; // e.g. PUR-2026-1001
   supplierName: string;
   supplierPhone?: string;
+  supplierVatTrn?: string;
   supplierInvoiceNo?: string;
   date: string; // ISO string
   items: PurchaseItem[];

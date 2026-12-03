@@ -27,6 +27,7 @@ import {
   Zap,
   Globe,
   QrCode,
+  Crown,
 } from 'lucide-react';
 import { AppUserAccount, AuthSession, ShopCountry, ShopTenant } from '../types';
 import { Language } from '../utils/i18n';
@@ -53,6 +54,7 @@ interface SuperAdminShopsViewProps {
   language?: Language;
   onSaveShop: (shop: ShopTenant, isNew?: boolean) => Promise<void> | void;
   onDeleteShop: (shopId: string) => Promise<void> | void;
+  onPromoteToPrimary?: (shopId: string) => Promise<boolean> | boolean;
   onSaveUser: (user: AppUserAccount, plainPassword?: string) => Promise<void> | void;
   onSwitchShop: (shopId: string) => void;
   globalPublicVerifyUrl?: string;
@@ -67,6 +69,7 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
   language = 'en',
   onSaveShop,
   onDeleteShop,
+  onPromoteToPrimary,
   onSaveUser,
   onSwitchShop,
   globalPublicVerifyUrl = '',
@@ -141,6 +144,7 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
   // Per-slot quick inline license day controls
   const [slotDayInputs, setSlotDayInputs] = useState<Record<string, string>>({});
   const [savingLicenseShopId, setSavingLicenseShopId] = useState<string | null>(null);
+  const [promotingShopId, setPromotingShopId] = useState<string | null>(null);
 
   // Dedicated Super-Admin-Only Admin Password Reset Modal state
   const [resetTargetShop, setResetTargetShop] = useState<ShopTenant | null>(null);
@@ -663,6 +667,43 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
     if (!secondWarning) return;
 
     await onDeleteShop(shop.id);
+  };
+
+  const handlePromoteToPrimaryClick = async (shop: ShopTenant) => {
+    if (!onPromoteToPrimary || shop.id === DEFAULT_MAIN_SHOP_ID || shop.isDefaultRootShop) return;
+
+    const firstConfirm = await rsConfirm(
+      isBn
+        ? `নিশ্চিতকরণ ১/২: আপনি কি "S${shop.slotNumber} — ${shop.shopName}"-কে মূল প্রাইমারি দোকান (S1) বানাতে চান?\n\nএটি করলে S${shop.slotNumber}-এর সব ইনভয়েস, স্টক, পারচেজ, কাস্টমার, ক্যাশ/ব্যাংক, রিপেয়ার, ভ্যাট সেটিংস, লোগো ও ইউজার অ্যাকাউন্টগুলো S1-এ স্থানান্তর হয়ে স্থায়ীভাবে লক হয়ে যাবে।`
+        : `Step 1 of 2: Promote "S${shop.slotNumber} — ${shop.shopName}" to Primary Shop (S1)?\n\nAll invoices, stock, purchases, customers, cash/bank, repairs, VAT settings, logo, and login accounts from S${shop.slotNumber} will move cleanly into S1 and stay locked as Primary.`,
+      isBn ? 'S1 প্রাইমারি হিসেবে সেট করুন (১/২)' : 'Promote to Primary Shop S1 (1/2)',
+      true
+    );
+    if (!firstConfirm) return;
+
+    const secondConfirm = await rsConfirm(
+      isBn
+        ? `চূড়ান্ত নিশ্চিতকরণ ২/২: S1-এর পুরনো ডেটা মুছে "S${shop.slotNumber} — ${shop.shopName}"-এর সম্পূর্ণ ডেটা S1-এ বসানো হবে এবং পুরনো S${shop.slotNumber} স্লটটি ডুপ্লিকেট এড়াতে রিমুভ করা হবে।\n\nএগিয়ে যেতে চাইলে Confirm চাপুন।`
+        : `Final Confirmation 2 of 2: Existing S1 records will be replaced by "${shop.shopName}" and old slot S${shop.slotNumber} will be removed cleanly to prevent duplicates.\n\nClick Confirm to proceed.`,
+      isBn ? 'চূড়ান্ত নিশ্চিতকরণ ২/২' : 'Final Confirmation (2/2)',
+      true
+    );
+    if (!secondConfirm) return;
+
+    setPromotingShopId(shop.id);
+    try {
+      const ok = await onPromoteToPrimary(shop.id);
+      if (ok) {
+        await rsAlert(
+          isBn
+            ? `"${shop.shopName}" সফলভাবে S1 (Primary Locked) হিসেবে সেট হয়েছে! সব ডেটা ও লগইন অ্যাকাউন্ট S1-এ স্থানান্তর করা হয়েছে।`
+            : `"${shop.shopName}" is now locked as Primary Shop S1! All data and login accounts have been migrated cleanly.`,
+          isBn ? 'S1 প্রাইমারি সম্পন্ন' : 'Primary S1 Ready'
+        );
+      }
+    } finally {
+      setPromotingShopId(null);
+    }
   };
 
   if (session.roleType !== 'super_admin') {
@@ -1196,6 +1237,31 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
                     </button>
                   )}
                 </div>
+
+                {onPromoteToPrimary && !shop.isDefaultRootShop && shop.id !== DEFAULT_MAIN_SHOP_ID && (
+                  <button
+                    type="button"
+                    disabled={promotingShopId === shop.id}
+                    onClick={() => handlePromoteToPrimaryClick(shop)}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-900 border border-amber-300 text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    title={
+                      isBn
+                        ? `S${shop.slotNumber}-কে স্থায়ীভাবে S1 (Primary Locked) বানান`
+                        : `Move S${shop.slotNumber} to S1 and lock as Primary Shop`
+                    }
+                  >
+                    <Crown className="w-3.5 h-3.5 text-amber-600" />
+                    <span>
+                      {promotingShopId === shop.id
+                        ? isBn
+                          ? 'S1-এ স্থানান্তর হচ্ছে...'
+                          : 'Moving to Primary S1...'
+                        : isBn
+                        ? `S${shop.slotNumber}-কে S1 প্রাইমারি করুন`
+                        : `Make S${shop.slotNumber} Primary (S1)`}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           );

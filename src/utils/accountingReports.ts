@@ -418,6 +418,7 @@ export interface BalanceSheetReport {
     godownFifoStockTotal: number;
     godownBreakdown: BalanceSheetLine[];
     totalFifoInventoryValuation: number;
+    vatCreditReceivable: number;
     totalAssets: number;
   };
   liabilities: {
@@ -583,14 +584,37 @@ export function buildBalanceSheetReport(params: {
   }
   const totalFifoInventoryValuation = round3(calculateFifoTotalInventoryValue(params.inventory));
 
-  // Liabilities
+  // Liabilities & Input VAT
   let supplierPurchasePayables = 0;
   let inputVatTotal = 0;
   for (const p of params.purchases) {
     if (!p || !inDateRange(p.date, '', asOfDate)) continue;
     supplierPurchasePayables += Math.max(0, Number(p.dueAmount) || 0);
-    const itemsVat = (p.items || []).reduce((s, it) => s + Math.max(0, Number(it.taxAmount) || 0), 0);
-    inputVatTotal += itemsVat;
+    let purchaseVat = 0;
+    for (const it of p.items || []) {
+      if (typeof it.taxAmount === 'number' && !isNaN(it.taxAmount)) {
+        purchaseVat += Math.max(0, it.taxAmount);
+        continue;
+      }
+      const itemTaxRaw = Number(it.tax) || 0;
+      if (itemTaxRaw > 0) {
+        if (itemTaxRaw <= 100) {
+          const lineTotal = Number(it.totalCost) || 0;
+          if (lineTotal > 0) {
+            purchaseVat += +((lineTotal * itemTaxRaw) / (100 + itemTaxRaw)).toFixed(3);
+          } else {
+            purchaseVat += +(((Number(it.buyPrice) || 0) * (Number(it.quantity) || 0) * itemTaxRaw) / 100).toFixed(3);
+          }
+        } else {
+          purchaseVat += itemTaxRaw;
+        }
+      }
+    }
+    inputVatTotal += +purchaseVat.toFixed(3);
+  }
+  for (const e of params.expenses) {
+    if (!e || !inDateRange(e.date, '', asOfDate)) continue;
+    inputVatTotal += Math.max(0, Number(e.vatAmount) || 0);
   }
 
   let usedPhonePayables = 0;
@@ -673,6 +697,7 @@ export function buildBalanceSheetReport(params: {
     }
   }
   const netVatPayable = round3(Math.max(0, outputVatTotal - inputVatTotal));
+  const vatCreditReceivable = round3(Math.max(0, inputVatTotal - outputVatTotal));
 
   const totalAssets = round3(
     cashSummary.currentCashBalance +
@@ -682,7 +707,8 @@ export function buildBalanceSheetReport(params: {
       cashSummary.totalAgentHandCashHeld +
       customerDueReceivable +
       balanceTransferPools +
-      totalFifoInventoryValuation
+      totalFifoInventoryValuation +
+      vatCreditReceivable
   );
 
   const totalLiabilities = round3(
@@ -734,6 +760,7 @@ export function buildBalanceSheetReport(params: {
       godownFifoStockTotal: round3(godownFifoStockTotal),
       godownBreakdown,
       totalFifoInventoryValuation,
+      vatCreditReceivable,
       totalAssets,
     },
     liabilities: {
@@ -1363,6 +1390,8 @@ export function buildDayBookEntries(params: {
       typeof oho.netCashHandover === 'number' ? oho.netCashHandover : Number(oho.netHandoverAmount) || 0;
     const bankTaken = typeof oho.netBankHandover === 'number' ? oho.netBankHandover : 0;
     const shiftAmt = Math.max(0, Number(oho.cashToBankTransfer) || 0);
+    const netCashOut = cashTaken + shiftAmt;
+    const netBankIn = shiftAmt - bankTaken;
     rows.push({
       id: `db-oho-${oho.id}`,
       date: extractLocalDateString(hDate),
@@ -1376,16 +1405,22 @@ export function buildDayBookEntries(params: {
       paymentMethod: 'Owner Settlement',
       bankName: resolveBankName(oho.bankAccountId, oho.bankName),
       billAmount: round3(oho.netHandoverAmount),
-      cashIn: 0,
-      cashOut: round3(Math.max(0, cashTaken + shiftAmt)),
-      bankIn: round3(shiftAmt),
-      bankOut: round3(Math.max(0, bankTaken)),
+      cashIn: netCashOut < 0 ? round3(-netCashOut) : 0,
+      cashOut: netCashOut > 0 ? round3(netCashOut) : 0,
+      bankIn: netBankIn > 0 ? round3(netBankIn) : 0,
+      bankOut: netBankIn < 0 ? round3(-netBankIn) : 0,
     });
   }
 
   for (const cb of params.cashBankEntries) {
     if (!cb || !inDateRange(cb.date, startDate, endDate)) continue;
     const amt = round3(Math.max(0, Number(cb.amount) || 0));
+    const fromBank = resolveBankName(cb.bankAccountId, cb.bankName);
+    const toBank = cb.entryType === 'bank_to_bank' ? resolveBankName(cb.toBankAccountId, cb.toBankName) : undefined;
+    const bankLabel =
+      cb.entryType === 'bank_to_bank' && fromBank && toBank
+        ? `${fromBank} -> ${toBank}`
+        : fromBank;
     rows.push({
       id: `db-cb-${cb.id}`,
       date: extractLocalDateString(cb.date),
@@ -1394,10 +1429,14 @@ export function buildDayBookEntries(params: {
       category: 'cash_bank_entry',
       categoryLabel: 'Cash & Bank Entry',
       voucherNo: cb.referenceNo || cb.id,
-      partyName: resolveBankName(cb.bankAccountId, cb.bankName) || 'Cash Drawer',
-      description: cb.note || cb.entryType.replace(/_/g, ' '),
+      partyName: bankLabel || 'Cash Drawer',
+      description:
+        cb.note ||
+        (cb.entryType === 'bank_to_bank' && fromBank && toBank
+          ? `Bank Transfer (${fromBank} -> ${toBank})`
+          : cb.entryType.replace(/_/g, ' ')),
       paymentMethod: cb.entryType,
-      bankName: resolveBankName(cb.bankAccountId, cb.bankName),
+      bankName: bankLabel,
       billAmount: amt,
       cashIn: cb.entryType === 'bank_to_cash' || cb.entryType === 'cash_in' ? amt : 0,
       cashOut: cb.entryType === 'cash_to_bank' || cb.entryType === 'cash_out' ? amt : 0,
@@ -1760,6 +1799,7 @@ export function buildPartyLedgerStatement(params: {
         statusTag: t.paymentStatus,
       });
       for (const log of hist) {
+        if (log.viaPartyPaymentId) continue;
         const amt = round3(Math.max(0, Number(log.amount) || 0));
         if (amt <= 0) continue;
         rawLines.push({
@@ -1796,6 +1836,7 @@ export function buildPartyLedgerStatement(params: {
         statusTag: r.status,
       });
       for (const log of hist) {
+        if (log.viaPartyPaymentId) continue;
         const amt = round3(Math.max(0, Number(log.amount) || 0));
         if (amt <= 0) continue;
         rawLines.push({

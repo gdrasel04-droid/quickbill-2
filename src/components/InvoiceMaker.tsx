@@ -2542,7 +2542,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                     <div className="mt-3 pt-2 border-t border-slate-200 text-[9.5px] text-slate-500">
                       {isBD
                         ? 'Bangladesh NBR VAT Verification Data'
-                        : 'Bahrain VAT Decree-Law No. (48) of 2018 Verification Data'}
+                        : 'Bahrain NBR Official VAT Verification Data'}
                     </div>
                   </>
                 ) : (
@@ -3604,7 +3604,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                   </div>
                 </div>
                 <div style={{ borderTop: '1px solid #e2e8f0', marginTop: '10px', paddingTop: '6px', fontSize: '9px', color: '#64748b' }}>
-                  {isBD ? 'Bangladesh NBR VAT Verification Data' : 'Bahrain VAT Decree-Law No. (48) of 2018 Verification Data'}
+                  {isBD ? 'Bangladesh NBR VAT Verification Data' : 'Bahrain NBR Official VAT Verification Data'}
                 </div>
               </>
             ) : (

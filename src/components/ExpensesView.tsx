@@ -113,6 +113,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [bankAccountId, setBankAccountId] = useState<string>('');
   const [notes, setNotes] = useState('');
+  const [hasInputVat, setHasInputVat] = useState(false);
+  const [vatRatePercent, setVatRatePercent] = useState<string>(String(settings.defaultVatRate ?? 10));
+  const [vatSupplierName, setVatSupplierName] = useState('');
+  const [vatSupplierTrn, setVatSupplierTrn] = useState('');
+  const [vatReceiptRef, setVatReceiptRef] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const resetForm = () => {
@@ -123,6 +128,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setPaymentMethod('Cash');
     setBankAccountId(defaultBankAccount?.id || '');
     setNotes('');
+    setHasInputVat(false);
+    setVatRatePercent(String(settings.defaultVatRate ?? 10));
+    setVatSupplierName('');
+    setVatSupplierTrn('');
+    setVatReceiptRef('');
     setEditingExpense(null);
     setIsAddModalOpen(false);
   };
@@ -136,6 +146,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setPaymentMethod(exp.paymentMethod || 'Cash');
     setBankAccountId(exp.bankAccountId || defaultBankAccount?.id || '');
     setNotes(exp.notes || '');
+    const hasVat = (Number(exp.vatAmount) || 0) > 0;
+    setHasInputVat(hasVat);
+    setVatRatePercent(String(exp.vatRatePercent ?? settings.defaultVatRate ?? 10));
+    setVatSupplierName(exp.supplierName || '');
+    setVatSupplierTrn(exp.supplierVatTrn || '');
+    setVatReceiptRef(exp.receiptRef || '');
     setIsAddModalOpen(true);
   };
 
@@ -179,6 +195,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       const selectedBank = useBank
         ? activeBankAccounts.find((b) => b.id === bankAccountId) || defaultBankAccount
         : undefined;
+      const parsedRate = Math.max(0, Math.min(100, parseFloat(vatRatePercent) || 0));
+      const computedVatAmt =
+        hasInputVat && parsedRate > 0
+          ? +((amtNum * parsedRate) / (100 + parsedRate)).toFixed(3)
+          : 0;
+      const computedTaxableAmt = hasInputVat ? +Math.max(0, amtNum - computedVatAmt).toFixed(3) : undefined;
       const expenseToSave: ShopExpense = {
         id: editingExpense
           ? editingExpense.id
@@ -193,6 +215,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         paymentMethod,
         bankAccountId: useBank && selectedBank ? selectedBank.id : undefined,
         bankName: useBank && selectedBank ? selectedBank.bankName : undefined,
+        ...(hasInputVat && computedVatAmt > 0
+          ? {
+              taxableAmount: computedTaxableAmt,
+              vatRatePercent: parsedRate,
+              vatAmount: computedVatAmt,
+              ...(vatSupplierName.trim() ? { supplierName: vatSupplierName.trim() } : {}),
+              ...(vatSupplierTrn.trim() ? { supplierVatTrn: vatSupplierTrn.trim() } : {}),
+              ...(vatReceiptRef.trim() ? { receiptRef: vatReceiptRef.trim() } : {}),
+            }
+          : {}),
         notes: notes.trim() || undefined,
         createdAt: editingExpense ? editingExpense.createdAt : new Date().toISOString(),
       };
@@ -359,7 +391,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     exportWorkbookToExcel(`Operating-Expenses-${todayIso}`, [
       {
         name: 'Expenses Log',
-        headers: ['Expense ID', 'Date', 'Title', 'Category', 'Payment Method', 'Bank Account', `Amount (${cur})`, 'Notes'],
+        headers: [
+          'Expense ID',
+          'Date',
+          'Title',
+          'Category',
+          'Payment Method',
+          'Bank Account',
+          `Net Cost (${cur})`,
+          `Input VAT (${cur})`,
+          `Total Paid (${cur})`,
+          'Vendor / Supplier',
+          'Supplier VAT TRN',
+          'Bill Ref',
+          'Notes',
+        ],
         rows: filteredExpenses.map((e) => [
           e.id,
           extractLocalDateString(e.date),
@@ -367,7 +413,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           e.category,
           e.paymentMethod || 'Cash',
           e.bankName || '',
+          +(e.vatAmount ? Math.max(0, Number(e.amount || 0) - Number(e.vatAmount || 0)) : Number(e.amount || 0)).toFixed(3),
+          +Number(e.vatAmount || 0).toFixed(3),
           +Number(e.amount || 0).toFixed(3),
+          e.supplierName || '',
+          e.supplierVatTrn || '',
+          e.receiptRef || '',
           e.notes || '',
         ]),
       },
@@ -628,6 +679,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900">{exp.title}</div>
+                        {(Number(exp.vatAmount) || 0) > 0 && (
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold font-mono">
+                              Input VAT ({exp.vatRatePercent ?? 10}%): {formatCurrency(Number(exp.vatAmount), settings.currency)}
+                            </span>
+                            {exp.supplierName && <span className="text-slate-500">{exp.supplierName}</span>}
+                            {exp.supplierVatTrn && <span className="text-slate-500 font-mono">TRN: {exp.supplierVatTrn}</span>}
+                          </div>
+                        )}
                         {exp.notes && (
                           <div className="text-[11px] text-slate-500 mt-0.5">{exp.notes}</div>
                         )}
@@ -832,6 +892,81 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {(settings.enableVat || hasInputVat) && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-bold text-emerald-950 text-[11px]">
+                      {isBn
+                        ? 'এই খরচের বিলে রিকভারেবল ইনপুট ভ্যাট (VAT) আছে?'
+                        : 'Tax Bill Includes Recoverable Input VAT?'}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={hasInputVat}
+                      onChange={(e) => setHasInputVat(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                  </label>
+                  {hasInputVat && (
+                    <div className="space-y-2 pt-1 border-t border-emerald-200/80">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                            {isBn ? 'ভ্যাট হার (%)' : 'VAT Rate (%)'}
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="100"
+                            value={vatRatePercent}
+                            onChange={(e) => setVatRatePercent(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg font-mono text-[11px]"
+                          />
+                        </div>
+                        <div className="bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
+                          <span className="text-[10px] text-slate-500">
+                            {isBn ? 'কর্তনযোগ্য ভ্যাট' : 'Recoverable VAT'}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-emerald-700">
+                            {(() => {
+                              const a = parseFloat(amount) || 0;
+                              const r = Math.max(0, parseFloat(vatRatePercent) || 0);
+                              const v = a > 0 && r > 0 ? +((a * r) / (100 + r)).toFixed(3) : 0;
+                              return formatCurrency(v, settings.currency);
+                            })()}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={vatSupplierName}
+                          onChange={(e) => setVatSupplierName(e.target.value)}
+                          placeholder={isBn ? 'ভেন্ডর নাম (যেমন: EWA, Batelco)' : 'Vendor Name (e.g. EWA, Batelco)'}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px]"
+                        />
+                        <input
+                          type="text"
+                          value={vatSupplierTrn}
+                          onChange={(e) => setVatSupplierTrn(e.target.value.replace(/[^0-9]/g, ''))}
+                          maxLength={15}
+                          placeholder={isBn ? 'ভেন্ডর ১৫-ডিজিট VAT TRN' : 'Vendor 15-Digit VAT TRN'}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-[11px]"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={vatReceiptRef}
+                        onChange={(e) => setVatReceiptRef(e.target.value)}
+                        placeholder={isBn ? 'ট্যাক্স ইনভয়েস / রসিদ নং' : 'Tax Invoice / Bill Reference No.'}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-[11px]"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 

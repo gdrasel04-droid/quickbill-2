@@ -56,7 +56,6 @@ import {
   saveStoredInvoices,
   getStoredSettings,
   saveStoredSettings,
-  hasStoredSettingsForShop,
   getStoredExpenses,
   saveStoredExpenses,
   getStoredBalanceTransfers,
@@ -177,7 +176,6 @@ import {
   getCloudSyncMode,
   setCloudSyncMode,
   getDeviceId,
-  getLastCloudSyncForShop,
   hydrateOutboxFromIndexedDb,
   setOutboxAllowedShopId,
   subscribeOutboxInvoiceReconciled,
@@ -289,6 +287,7 @@ import {
   MAX_SHOPS,
   PRIMARY_SHOP1_EMAIL,
   SUPER_ADMIN_EMAIL,
+  buildDefaultShopSettingsForTenant,
   canAccessTab,
   findUserIdentifierConflict,
   formatLicenseExpiryNotice,
@@ -389,6 +388,7 @@ import {
   subscribeWhatsAppBanner,
   WhatsAppBannerEvent,
 } from './utils/whatsappToastBus';
+import { ensureWhatsAppAutoConnected } from './utils/whatsappBackendClient';
 import { useAppVersionCheck } from './hooks/useAppVersionCheck';
 import { Database, ShieldCheck, Lock, Store, UserCog, CheckCircle2, AlertCircle, X, RefreshCw, Download } from 'lucide-react';
 
@@ -524,7 +524,6 @@ export default function App() {
   const lastLocalSettingsSaveRef = useRef<{ shopId: string; ts: number }>({ shopId: '', ts: 0 });
   const settingsRef = useRef<ShopSettings>(settings);
   const settingsLoadedShopIdRef = useRef<string>(activeShopId);
-  const lastSyncedPublicBrandingSigRef = useRef<string>('');
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
@@ -564,6 +563,15 @@ export default function App() {
       email: authSession?.email || '',
     }).catch(() => {});
   }, [authSession?.roleType, authSession?.email, authSession?.userId]);
+
+  // Auto-connect any QR-linked WhatsApp session silently on app launch / shop switch / reconnect
+  useEffect(() => {
+    if (!authSession || !isOnline || !activeShopId) return;
+    const timer = window.setTimeout(() => {
+      void ensureWhatsAppAutoConnected(activeShopId, settings.whatsappBackendUrl);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [authSession?.userId, activeShopId, isOnline, settings.whatsappBackendUrl]);
 
   const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSyncSnapshot>(() =>
     getOfflineSnapshot(activeShopId)
@@ -711,7 +719,6 @@ export default function App() {
   const customersRef = useRef<CustomerRecord[]>(customers);
   customersRef.current = customers;
   const remoteSyncedCollectionsRef = useRef<Set<string>>(new Set());
-  const manualSyncRef = useRef<() => Promise<void>>(async () => {});
 
   const handleOpenItemHistory = (itemOrId?: InventoryItem | string) => {
     const id = typeof itemOrId === 'string' ? itemOrId : itemOrId?.id || null;
@@ -1043,7 +1050,6 @@ export default function App() {
     setInventory([]);
     setInvoices([]);
     settingsLoadedShopIdRef.current = '';
-    lastSyncedPublicBrandingSigRef.current = '';
     setSettings({ ...DEFAULT_SHOP_SETTINGS });
     setExpenses([]);
     setBalanceTransfers([]);
@@ -1163,14 +1169,6 @@ export default function App() {
       applyHydratedShopDatasets(hydrated);
     });
 
-    let wasOffline = !isBrowserOnline();
-    const isEconomyPullStale = (maxAgeMs: number) => {
-      const lastIso = getLastCloudSyncForShop(activeShopIdRef.current);
-      if (!lastIso) return true;
-      const ts = Date.parse(lastIso);
-      return Number.isNaN(ts) || Date.now() - ts >= maxAgeMs;
-    };
-
     const tryFlushNow = async () => {
       if (!isBrowserOnline()) return;
       const res = await flushOfflineOutbox();
@@ -1181,34 +1179,24 @@ export default function App() {
     };
 
     const handleOnline = () => {
-      const cameBackOnline = wasOffline;
-      wasOffline = false;
       setIsOnline(true);
       const isEconomy = getCloudSyncMode() === 'economy';
       const hasPending = getOfflineSnapshot().pendingCount > 0;
-      const shouldPull = isEconomy && (cameBackOnline || isEconomyPullStale(3 * 60 * 1000));
-      if (isEconomy && !hasPending && !shouldPull) {
+      if (isEconomy && !hasPending) {
         return;
       }
       void resumeFirestoreNetwork().then(async () => {
         if (hasPending) {
           await tryFlushNow();
         }
-        if (!cancelled && shouldPull) {
-          await manualSyncRef.current();
-        }
       });
     };
     const handleOffline = () => {
-      wasOffline = true;
       setIsOnline(false);
       setIsCloudSynced(false);
     };
     const handleFocusOrConnectionChange = () => {
       const onlineNow = isBrowserOnline();
-      if (!onlineNow) {
-        wasOffline = true;
-      }
       setIsOnline(onlineNow);
       if (!onlineNow) return;
       if (getCloudSyncMode() === 'economy' && getOfflineSnapshot().pendingCount === 0) {
@@ -1233,7 +1221,6 @@ export default function App() {
 
     const flushInterval = setInterval(() => {
       const onlineNow = isBrowserOnline();
-      if (!onlineNow) wasOffline = true;
       setIsOnline((prev) => (prev === onlineNow ? prev : onlineNow));
       if (onlineNow && getOfflineSnapshot().pendingCount > 0) {
         void tryFlushNow();
@@ -1255,36 +1242,26 @@ export default function App() {
   // Tab Visibility Idle-Sleep (pauses Firestore network if tab stays hidden > 2 mins to cut cloud reads)
   useEffect(() => {
     let sleepTimer: ReturnType<typeof setTimeout> | null = null;
-    let hiddenAt: number | null = null;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        hiddenAt = Date.now();
         if (sleepTimer) clearTimeout(sleepTimer);
         sleepTimer = setTimeout(() => {
           void pauseFirestoreNetwork();
         }, 120000);
       } else {
-        const hiddenDurationMs = hiddenAt ? Date.now() - hiddenAt : 0;
-        hiddenAt = null;
         if (sleepTimer) {
           clearTimeout(sleepTimer);
           sleepTimer = null;
         }
         if (!isBrowserOnline()) return;
         if (syncMode === 'live') {
-          void resumeFirestoreNetwork().then(() =>
-            getOfflineSnapshot().pendingCount > 0 ? flushOfflineOutbox() : Promise.resolve()
-          );
-        } else {
-          if (getOfflineSnapshot().pendingCount > 0) {
-            void flushOfflineOutbox();
-          }
-          const lastIso = getLastCloudSyncForShop(activeShopIdRef.current);
-          const lastTs = lastIso ? Date.parse(lastIso) : NaN;
-          const isStale = Number.isNaN(lastTs) || Date.now() - lastTs >= 10 * 60 * 1000;
-          if (hiddenDurationMs >= 5 * 60 * 1000 || isStale) {
-            void manualSyncRef.current();
-          }
+          void resumeFirestoreNetwork().then(() => {
+            if (getOfflineSnapshot().pendingCount > 0) {
+              return flushOfflineOutbox().then(() => undefined);
+            }
+          });
+        } else if (getOfflineSnapshot().pendingCount > 0) {
+          void resumeFirestoreNetwork().then(() => flushOfflineOutbox());
         }
       }
     };
@@ -1449,6 +1426,9 @@ export default function App() {
     if (pulled.settings && !getPendingOutboxIdsFor(shopSnapshotId, 'settings').has('shop_settings')) {
       setSettings(pulled.settings);
       saveStoredSettings(pulled.settings);
+    }
+    if (typeof pulled.globalPublicVerifyUrl === 'string') {
+      setGlobalPublicVerifyUrl(pulled.globalPublicVerifyUrl);
     }
     setExpenses((prev) => {
       const merged = mergeLocalAndRemoteById(
@@ -1718,7 +1698,6 @@ export default function App() {
     setIsCloudSynced(true);
     setLastSyncTime(new Date());
   };
-  manualSyncRef.current = handleManualSyncNow;
 
   // Global Subscriptions: 10-Shop Registry & Multi-Role App Users
   // Always active while logged out (Login screen) or for Super Admin / Live mode; paused only for logged-in Economy shops.
@@ -1770,9 +1749,14 @@ export default function App() {
     };
   }, [authSession?.roleType, syncMode, isOnline]);
 
-  // Global Super Admin VAT Verification URL Listener (1 lightweight doc across all shops)
+  // Global Super Admin VAT Verification URL Listener (paused in Economy shop mode; refreshed on Sync & Pull)
   useEffect(() => {
-    if (!isOnline) return;
+    const shouldListenVerifyConfig =
+      isOnline &&
+      (!authSession ||
+        syncMode === 'live' ||
+        (authSession.roleType === 'super_admin' && currentTab === 'superadmin'));
+    if (!shouldListenVerifyConfig) return;
     const unsubVerifyConfig = subscribeToGlobalVerifyConfig(
       (url) => {
         setGlobalPublicVerifyUrl(url);
@@ -1784,7 +1768,7 @@ export default function App() {
     return () => {
       unsubVerifyConfig();
     };
-  }, [isOnline]);
+  }, [isOnline, authSession, syncMode, currentTab]);
 
   // Fetch the issuing shop's public name & logo when a customer scans a VAT QR link (?v=...&s=<shopId>)
   useEffect(() => {
@@ -1803,37 +1787,6 @@ export default function App() {
       cancelled = true;
     };
   }, [publicVerifyData, publicVerifyShopId, isOnline]);
-
-  // Keep current shop's public branding (name + logo only) synced silently for VAT QR links
-  // Strictly gated so default/unhydrated settings from another shop can NEVER overwrite another shop's branding
-  useEffect(() => {
-    if (!isOnline || !authSession || !activeShopId || !settings.shopName) return;
-    if (settingsLoadedShopIdRef.current !== activeShopId) return;
-    const isSettingsConfirmedForShop =
-      remoteSyncedCollectionsRef.current.has('settings') || hasStoredSettingsForShop(activeShopId);
-    if (!isSettingsConfirmedForShop) return;
-    if (activeShopId !== DEFAULT_MAIN_SHOP_ID && (settings.logoUrl || '').trim() === '/logo.jpg') return;
-
-    const sig = `${activeShopId}|${settings.shopName.trim()}|${settings.logoUrl || ''}`;
-    const brandingLsKey = `bulbul_synced_branding_sig_v1_${activeShopId}`;
-    let persistedSig = '';
-    try {
-      persistedSig = localStorage.getItem(brandingLsKey) || '';
-    } catch {
-      // ignore
-    }
-    if (lastSyncedPublicBrandingSigRef.current === sig || persistedSig === sig) {
-      lastSyncedPublicBrandingSigRef.current = sig;
-      return;
-    }
-    lastSyncedPublicBrandingSigRef.current = sig;
-    try {
-      localStorage.setItem(brandingLsKey, sig);
-    } catch {
-      // ignore
-    }
-    void syncPublicShopBranding(activeShopId, settings.shopName, settings.logoUrl);
-  }, [isOnline, authSession, activeShopId, settings.shopName, settings.logoUrl]);
 
   // Migrate any legacy gdrasel04@gmail.com reference on Shop 1 (bulbul_main) -> bulbulphones@gmail.com
   const shop1EmailMigratedRef = useRef<Set<string>>(new Set());
@@ -2082,30 +2035,6 @@ export default function App() {
           if (savedSettings.language && (savedSettings.language === 'en' || savedSettings.language === 'bn')) {
             setLanguage(savedSettings.language);
             saveStoredLanguage(savedSettings.language);
-          }
-          if (
-            savedSettings.shopName &&
-            (subShopId === DEFAULT_MAIN_SHOP_ID || (savedSettings.logoUrl || '').trim() !== '/logo.jpg')
-          ) {
-            const sig = `${subShopId}|${savedSettings.shopName.trim()}|${savedSettings.logoUrl || ''}`;
-            const brandingLsKey = `bulbul_synced_branding_sig_v1_${subShopId}`;
-            let persistedSig = '';
-            try {
-              persistedSig = localStorage.getItem(brandingLsKey) || '';
-            } catch {
-              // ignore
-            }
-            if (lastSyncedPublicBrandingSigRef.current !== sig && persistedSig !== sig) {
-              lastSyncedPublicBrandingSigRef.current = sig;
-              try {
-                localStorage.setItem(brandingLsKey, sig);
-              } catch {
-                // ignore
-              }
-              void syncPublicShopBranding(subShopId, savedSettings.shopName, savedSettings.logoUrl);
-            } else {
-              lastSyncedPublicBrandingSigRef.current = sig;
-            }
           }
         }
         setIsCloudSynced(true);
@@ -7062,8 +6991,9 @@ export default function App() {
     setShops(nextList);
     saveStoredShopTenants(nextList);
 
+    let updatedTargetSettings: ShopSettings | null = null;
     if (isExisting) {
-      const updatedTargetSettings = patchShopTenantSettingsInStorage(cleanShop);
+      updatedTargetSettings = patchShopTenantSettingsInStorage(cleanShop);
       if (cleanShop.id === activeShopIdRef.current) {
         lastLocalSettingsSaveRef.current = { shopId: cleanShop.id, ts: Date.now() };
         setSettings(updatedTargetSettings);
@@ -7077,6 +7007,13 @@ export default function App() {
       } else if (isExisting) {
         await syncTenantMetadataToShopSettings(cleanShop);
       }
+      void syncPublicShopBranding(
+        cleanShop.id,
+        cleanShop.shopName,
+        isNew && cleanShop.id !== DEFAULT_MAIN_SHOP_ID
+          ? '/quick-bill-logo.png'
+          : updatedTargetSettings?.logoUrl || undefined
+      ).catch(() => {});
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
     } catch (err) {
@@ -7125,6 +7062,225 @@ export default function App() {
       setLastSyncTime(new Date());
     } catch (err) {
       console.error('[Firebase Delete ShopTenant Error]', err);
+    }
+  };
+
+  const handlePromoteShopToPrimary = async (sourceShopId: string): Promise<boolean> => {
+    if (authSession?.roleType !== 'super_admin') {
+      void rsAlert('Only Super Admin can promote a shop to Primary S1.', 'Super Admin Required');
+      return false;
+    }
+    if (!sourceShopId || sourceShopId === DEFAULT_MAIN_SHOP_ID) {
+      return false;
+    }
+    if (!isBrowserOnline()) {
+      void rsAlert(
+        language === 'bn'
+          ? 'S2-কে S1 প্রাইমারি করতে ইন্টারনেট সংযোগ প্রয়োজন।'
+          : 'An internet connection is required to safely promote this shop to Primary S1.',
+        language === 'bn' ? 'ইন্টারনেট প্রয়োজন' : 'Online Required'
+      );
+      return false;
+    }
+
+    const wasEconomyMode = getCloudSyncMode() === 'economy';
+    try {
+      await resumeFirestoreNetwork();
+      const pulled = await pullShopSnapshotOnce(sourceShopId, null);
+      if (!pulled) {
+        void rsAlert(
+          language === 'bn'
+            ? 'ক্লাউড থেকে দোকানের সম্পূর্ণ ডেটা আনা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : 'Could not fetch complete cloud snapshot for migration. Please try again.',
+          language === 'bn' ? 'সিঙ্ক ত্রুটি' : 'Sync Error'
+        );
+        return false;
+      }
+      await resumeFirestoreNetwork();
+
+      const sourceShop =
+        pulled.shopTenants.find((s) => s.id === sourceShopId) ||
+        shops.find((s) => s.id === sourceShopId);
+      if (!sourceShop) {
+        void rsAlert('Source shop record was not found.', 'Shop Not Found');
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const fallbackLocalSettings = getStoredSettings(sourceShopId);
+      const baseDefaults = buildDefaultShopSettingsForTenant(sourceShop);
+      const rawSrcSettings = pulled.settings || fallbackLocalSettings;
+      const rawLogo = typeof rawSrcSettings?.logoUrl === 'string' ? rawSrcSettings.logoUrl.trim() : '';
+      const migratedLogo = rawLogo && rawLogo !== '/logo.jpg' ? rawLogo : '/quick-bill-logo.png';
+
+      const migratedSettings: ShopSettings = {
+        ...baseDefaults,
+        ...rawSrcSettings,
+        shopName: (rawSrcSettings?.shopName || sourceShop.shopName || 'Shop 1').trim(),
+        email: (rawSrcSettings?.email || sourceShop.ownerEmail || '').trim(),
+        phone: rawSrcSettings?.phone ?? sourceShop.phone ?? '',
+        address: rawSrcSettings?.address ?? sourceShop.address ?? '',
+        crNumber: rawSrcSettings?.crNumber ?? sourceShop.crNumber ?? '',
+        tinNumber: rawSrcSettings?.tinNumber ?? sourceShop.tinNumber ?? '',
+        vatAccountNumber: rawSrcSettings?.vatAccountNumber ?? sourceShop.vatAccountNumber ?? '',
+        currency: rawSrcSettings?.currency || sourceShop.currency || baseDefaults.currency,
+        logoUrl: migratedLogo,
+        updatedAt: nowIso,
+      };
+
+      const migratedPools: BalanceTransferPools = pulled.balancePools
+        ? { ...pulled.balancePools, updatedAt: nowIso }
+        : { ...DEFAULT_BALANCE_POOLS, updatedAt: nowIso };
+
+      await syncFullRestore(
+        {
+          inventory: pulled.inventory,
+          invoices: pulled.invoices,
+          settings: migratedSettings,
+          expenses: pulled.expenses,
+          balanceTransfers: pulled.balanceTransfers,
+          balancePools: migratedPools,
+          repairs: pulled.repairs,
+          customerDues: pulled.customerDues,
+          purchases: pulled.purchases,
+          consignments: pulled.consignments,
+          customers: pulled.customers,
+          parties: pulled.parties,
+          ownerHandoverPurchases: pulled.ownerHandoverPurchases,
+          ownerHandovers: pulled.ownerHandovers,
+          cashBankEntries: pulled.cashBankEntries,
+          bankAccounts: pulled.bankAccounts,
+          fieldAgents: pulled.fieldAgents,
+          agentHandovers: pulled.agentHandovers,
+          usedPhones: pulled.usedPhones,
+          customerAdvances: pulled.customerAdvances,
+          cashClosings: pulled.cashClosings,
+          godowns: pulled.godowns,
+          stockTransfers: pulled.stockTransfers,
+          pdcCheques: pulled.pdcCheques,
+          saleOrders: pulled.saleOrders,
+          creditDebitNotes: pulled.creditDebitNotes,
+          partyPayments: pulled.partyPayments,
+        },
+        { targetShopId: DEFAULT_MAIN_SHOP_ID, isShopMigration: true }
+      );
+
+      const promotedMainShop: ShopTenant = {
+        ...sourceShop,
+        id: DEFAULT_MAIN_SHOP_ID,
+        slotNumber: 1,
+        isDefaultRootShop: true,
+        status: 'active',
+        updatedAt: nowIso,
+      };
+
+      addDeletedShopTenantId(sourceShopId);
+      const baseShops = mergeLocalAndRemoteById(
+        shops,
+        pulled.shopTenants,
+        getDeletedShopTenantIds(),
+        getPendingOutboxIdsFor('__global__', 'shopTenants')
+      );
+      const nextShops = dedupeById<ShopTenant>([
+        promotedMainShop,
+        ...baseShops.filter((s) => s.id !== DEFAULT_MAIN_SHOP_ID && s.id !== sourceShopId),
+      ]).sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
+      setShops(nextShops);
+      saveStoredShopTenants(nextShops);
+
+      await syncSaveShopTenant(promotedMainShop);
+      await syncPublicShopBranding(DEFAULT_MAIN_SHOP_ID, promotedMainShop.shopName, migratedLogo);
+
+      const mergedUsers = mergeLocalAndRemoteById(
+        appUsers,
+        pulled.appUsers,
+        getDeletedAppUserIds(),
+        getPendingOutboxIdsFor('__global__', 'appUsers')
+      );
+      const oldMainUsers = mergedUsers.filter((u) => u.shopId === DEFAULT_MAIN_SHOP_ID);
+      oldMainUsers.forEach((u) => addDeletedAppUserId(u.id));
+      const migratedUsers: AppUserAccount[] = [];
+      const nextUsers = mergedUsers
+        .filter((u) => u.shopId !== DEFAULT_MAIN_SHOP_ID)
+        .map((u) => {
+          if (u.shopId === sourceShopId) {
+            const updated: AppUserAccount = { ...u, shopId: DEFAULT_MAIN_SHOP_ID, updatedAt: nowIso };
+            migratedUsers.push(updated);
+            return updated;
+          }
+          return u;
+        });
+      setAppUsers(nextUsers);
+      saveStoredAppUsers(nextUsers);
+
+      await Promise.all([
+        ...oldMainUsers.map((u) => syncDeleteAppUser(u.id)),
+        ...migratedUsers.map((u) => syncSaveAppUser(u)),
+      ]);
+
+      await syncDeleteShopTenant(sourceShopId);
+      await syncPurgeDeletedShopCollections(sourceShopId);
+      purgeShopLocalAndIndexedDbData(sourceShopId);
+
+      activeShopIdRef.current = DEFAULT_MAIN_SHOP_ID;
+      setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID);
+      setActiveFirebaseShopId(DEFAULT_MAIN_SHOP_ID);
+      clearDeletedIds();
+
+      saveStoredInventory(pulled.inventory);
+      saveStoredInvoices(pulled.invoices);
+      saveStoredSettings(migratedSettings, DEFAULT_MAIN_SHOP_ID);
+      saveStoredExpenses(pulled.expenses);
+      saveStoredBalanceTransfers(pulled.balanceTransfers);
+      saveStoredBalancePools(migratedPools);
+      saveStoredRepairs(pulled.repairs);
+      saveStoredCustomerDues(pulled.customerDues);
+      saveStoredPurchases(pulled.purchases);
+      saveStoredConsignments(pulled.consignments);
+      saveStoredCustomers(pulled.customers);
+      saveStoredParties(pulled.parties);
+      saveStoredOwnerHandoverPurchases(pulled.ownerHandoverPurchases);
+      saveStoredOwnerHandovers(pulled.ownerHandovers);
+      saveStoredCashBankEntries(pulled.cashBankEntries);
+      saveStoredBankAccounts(pulled.bankAccounts);
+      saveStoredFieldAgents(pulled.fieldAgents);
+      saveStoredAgentHandovers(pulled.agentHandovers);
+      saveStoredUsedPhones(pulled.usedPhones);
+      saveStoredCustomerAdvances(pulled.customerAdvances);
+      saveStoredCashClosings(pulled.cashClosings);
+      saveStoredGodowns(pulled.godowns);
+      saveStoredStockTransfers(pulled.stockTransfers);
+      saveStoredPdcCheques(pulled.pdcCheques);
+      saveStoredSaleOrders(pulled.saleOrders);
+      saveStoredCreditDebitNotes(pulled.creditDebitNotes);
+      saveStoredPartyPayments(pulled.partyPayments);
+
+      if (authSession.activeShopId !== DEFAULT_MAIN_SHOP_ID) {
+        const nextSession: AuthSession = {
+          ...authSession,
+          activeShopId: DEFAULT_MAIN_SHOP_ID,
+        };
+        saveStoredAuthSession(nextSession);
+        setAuthSession(nextSession);
+      }
+
+      reloadShopStateFromStorage(DEFAULT_MAIN_SHOP_ID);
+      setIsCloudSynced(true);
+      setLastSyncTime(new Date());
+      return true;
+    } catch (err) {
+      console.error('[Promote Shop To Primary S1 Error]', err);
+      void rsAlert(
+        language === 'bn'
+          ? 'দোকান স্থানান্তরের সময় সমস্যা হয়েছে। আপনার আগের ডেটা নিরাপদ আছে, দয়া করে আবার চেষ্টা করুন।'
+          : 'Failed promoting shop to Primary S1. Please verify your internet connection and retry.',
+        language === 'bn' ? 'স্থানান্তর ব্যর্থ' : 'Migration Failed'
+      );
+      return false;
+    } finally {
+      if (wasEconomyMode && getOfflineSnapshot().pendingCount === 0) {
+        await pauseFirestoreNetwork();
+      }
     }
   };
 
@@ -7861,6 +8017,7 @@ export default function App() {
               language={language}
               onSaveShop={handleSaveShopTenant}
               onDeleteShop={handleDeleteShopTenant}
+              onPromoteToPrimary={handlePromoteShopToPrimary}
               onSaveUser={handleSaveAppUser}
               onSwitchShop={handleSwitchShop}
               globalPublicVerifyUrl={globalPublicVerifyUrl}
@@ -7935,6 +8092,7 @@ export default function App() {
               key={`purchases-${activeShopId}`}
               purchases={purchases}
               inventory={inventory}
+              parties={parties}
               godowns={godowns}
               stockTransfers={stockTransfers}
               bankAccounts={bankAccounts}
@@ -8374,7 +8532,10 @@ export default function App() {
               key={`vatreport-${activeShopId}`}
               invoices={invoices}
               purchases={purchases}
+              expenses={expenses}
               creditDebitNotes={creditDebitNotes}
+              parties={parties}
+              customers={customers}
               settings={settings}
               language={language}
               onViewInvoice={(inv) => {

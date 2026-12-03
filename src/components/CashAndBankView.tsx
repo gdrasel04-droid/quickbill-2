@@ -2004,6 +2004,14 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
             )}
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
               <span>
+                {isBn ? 'নগদ রিফান্ড ও ক্রেডিট নোট (Cash)' : 'Cash Refunds & Credit Notes'}
+              </span>
+              <span className="font-mono tabular-nums text-rose-700 font-semibold">
+                - {formatCurrency(summary.refundCashOut, currency)}
+              </span>
+            </div>
+            <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
+              <span>
                 {isBn ? 'ব্যাংকে জমা দেওয়া ও ম্যানুয়াল ক্যাশ খরচ' : 'Deposited to Bank & Manual Cash Out'}
               </span>
               <span className="font-mono tabular-nums text-rose-700 font-semibold">
@@ -2028,8 +2036,8 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
               </h2>
               <p className="text-xs text-slate-500">
                 {isBn
-                  ? 'BenefitPay, কার্ড, ব্যাংক ট্রান্সফার, এজেন্ট জমা ও খরচ'
-                  : 'BenefitPay, Card, Bank Transfers, agent deposits & bank outflows'}
+                  ? 'BenefitPay, কার্ড, ব্যাংক ট্রান্সফার, এজেন্ট জমা, চেক ও খরচ'
+                  : 'POS bank inflows, deposits, cleared PDCs & bank outflows'}
               </p>
             </div>
             <span className="text-sm font-bold font-mono tabular-nums text-blue-700">
@@ -2045,27 +2053,43 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
               </span>
             </div>
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
-              <span>BenefitPay & Card Sales</span>
+              <span>{isBn ? 'POS বিক্রি (BenefitPay / কার্ড / ব্যাংক)' : 'POS Sales (BenefitPay / Card / Bank)'}</span>
               <span className="font-mono tabular-nums text-emerald-700 font-semibold">
-                + {formatCurrency(summary.benefitPayIn + summary.cardIn, currency)}
+                + {formatCurrency(summary.posBankIn, currency)}
               </span>
             </div>
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
               <span>
                 {isBn
-                  ? 'ব্যাংক ট্রান্সফার, অনলাইন, সার্ভিসিং ও বাকি (Bank)'
-                  : 'Bank Transfer, Online, Repairs, Dues & Adv (Bank)'}
+                  ? 'সার্ভিসিং, ব্যালেন্স ট্রান্সফার, বাকি ও অ্যাডভান্স (Bank)'
+                  : 'Repairs, Balance Transfers, Dues & Advances (Bank)'}
               </span>
               <span className="font-mono tabular-nums text-emerald-700 font-semibold">
-                + {formatCurrency(summary.bankTransferOnlineIn + summary.repairBankIn + summary.dueAndAdvanceBankIn, currency)}
+                + {formatCurrency(summary.repairBankIn + summary.transferBankIn + summary.dueAndAdvanceBankIn, currency)}
               </span>
             </div>
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
               <span>
-                {isBn ? 'এজেন্ট ব্যাংক হ্যান্ডওভার, ক্যাশ জমা ও ম্যানুয়াল ব্যাংক (+)' : 'Cash Deposited, Agent Handovers & Manual Bank In'}
+                {isBn ? 'এজেন্ট জমা, ক্যাশ জমা ও ম্যানুয়াল ব্যাংক (+)' : 'Agent Handovers, Cash Deposits & Manual Bank In'}
               </span>
               <span className="font-mono tabular-nums text-emerald-700 font-semibold">
-                + {formatCurrency(summary.cashToBankIn + summary.agentHandoverBankIn + summary.manualBankIn, currency)}
+                + {formatCurrency(summary.agentHandoverBankIn + summary.cashToBankIn + summary.manualBankIn, currency)}
+              </span>
+            </div>
+            <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
+              <span>
+                {isBn ? 'ক্লিয়ার হওয়া চেক (PDC) জমা (+)' : 'Cleared PDC Cheques Deposited'}
+              </span>
+              <span className="font-mono tabular-nums text-emerald-700 font-semibold">
+                + {formatCurrency(summary.pdcClearedBankIn, currency)}
+              </span>
+            </div>
+            <div className="px-5 py-2 bg-blue-50/50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span className="font-medium">
+                {isBn ? 'চ্যানেল ভাগ (উপরের জমার ভেতরে):' : 'Channel Mix (included in inflows above):'}
+              </span>
+              <span className="font-mono tabular-nums text-slate-700">
+                BenefitPay: {formatCurrency(summary.benefitPayIn, currency)} · Card: {formatCurrency(summary.cardIn, currency)} · Transfer: {formatCurrency(summary.bankTransferOnlineIn, currency)}
               </span>
             </div>
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
@@ -2106,6 +2130,14 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
                 </span>
               </div>
             )}
+            <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
+              <span>
+                {isBn ? 'ব্যাংক রিফান্ড, ক্রেডিট নোট ও ইস্যুড চেক (PDC)' : 'Bank Refunds, Credit Notes & Cleared PDCs'}
+              </span>
+              <span className="font-mono tabular-nums text-rose-700 font-semibold">
+                - {formatCurrency(summary.refundBankOut + summary.pdcClearedBankOut, currency)}
+              </span>
+            </div>
             <div className="px-5 py-2.5 flex items-center justify-between text-slate-600">
               <span>
                 {isBn ? 'ব্যাংক থেকে ক্যাশে তোলা ও অন্যান্য ব্যাংক খরচ' : 'Withdrawn to Cash & Manual Bank Out'}

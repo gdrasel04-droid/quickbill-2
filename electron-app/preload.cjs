@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPrinters: () => ipcRenderer.invoke('quickbill:get-printers'),
   openPrinterPrefs: (payload) => ipcRenderer.invoke('quickbill:open-printer-prefs', payload),
   setShopUrl: (url) => ipcRenderer.invoke('quickbill:set-shop-url', url),
+  cancelShopUrl: () => ipcRenderer.invoke('quickbill:cancel-shop-url'),
   setAuthRole: (payload) => ipcRenderer.invoke('quickbill:set-auth-role', payload),
   reloadIgnoringCache: () => ipcRenderer.invoke('quickbill:reload-ignore-cache'),
   checkDesktopUpdates: () => ipcRenderer.invoke('quickbill:check-desktop-updates'),

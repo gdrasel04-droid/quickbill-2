@@ -96,7 +96,7 @@ function hasSavedCredsOnDisk(safeShopId: string): boolean {
     const raw = fs.readFileSync(credsPath, 'utf8');
     if (!raw || raw.length < 10) return false;
     const parsed = JSON.parse(raw);
-    return Boolean(parsed && parsed.registered === true && (parsed.me?.id || parsed.noiseKey));
+    return Boolean(parsed && (parsed.registered === true || parsed.me?.id) && (parsed.me?.id || parsed.noiseKey));
   } catch {
     return false;
   }
@@ -268,10 +268,15 @@ export async function connectWhatsAppSession(
     return session.connectPromise;
   }
 
+  session.manualDisconnect = false;
+  session.status = 'connecting';
+  session.lastError = null;
+
   const runConnect = async (): Promise<WhatsAppPublicStatus> => {
     session.generation += 1;
     const myGen = session.generation;
     session.manualDisconnect = false;
+    session.status = 'connecting';
     session.lastError = null;
     clearReconnectTimer(session);
 

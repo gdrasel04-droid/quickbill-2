@@ -3147,8 +3147,13 @@ export async function syncFullRestore(backup: {
   saleOrders?: SaleOrder[];
   creditDebitNotes?: CreditDebitNote[];
   partyPayments?: PartyPaymentRecord[];
-}): Promise<void> {
-  const shopId = getActiveFirebaseShopId();
+},
+  options?: {
+    targetShopId?: string;
+    isShopMigration?: boolean;
+  }
+): Promise<void> {
+  const shopId = (options?.targetShopId || getActiveFirebaseShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
   const BATCH_LIMIT = 400;
 
   const optionalCollections: {
@@ -3239,9 +3244,10 @@ export async function syncFullRestore(backup: {
     }
   }
 
-  const enqueueSet = async (coll: string, id: string, data: any) => {
+  const shouldMerge = !options?.isShopMigration;
+  const enqueueSet = async (coll: string, id: string, data: any, mergeOverride?: boolean) => {
     const ref = getShopDocRef(coll, id, shopId);
-    currentBatch.set(ref, cleanForFirestore(data), { merge: true });
+    currentBatch.set(ref, cleanForFirestore(data), { merge: mergeOverride ?? shouldMerge });
     opCount++;
     if (opCount >= BATCH_LIMIT) {
       await currentBatch.commit();
@@ -3291,29 +3297,46 @@ export async function syncFullRestore(backup: {
   }
 
   if (backup.settings) {
-    const customLogo = getStoredCustomLogo(shopId);
-    const baseDefaults = getDefaultBaseSettingsForShop(shopId);
-    const rawBackupLogo = typeof backup.settings.logoUrl === 'string' ? backup.settings.logoUrl.trim() : '';
-    const sanitizedBackupLogo =
-      shopId !== DEFAULT_MAIN_SHOP_ID && rawBackupLogo === '/logo.jpg' ? '' : rawBackupLogo;
-    const finalSettings: ShopSettings = {
-      ...backup.settings,
-      logoUrl:
-        sanitizedBackupLogo &&
-        sanitizedBackupLogo !== '/logo.jpg' &&
-        sanitizedBackupLogo !== '/quick-bill-logo.png'
-          ? sanitizedBackupLogo
-          : customLogo || sanitizedBackupLogo || baseDefaults.logoUrl || (shopId === DEFAULT_MAIN_SHOP_ID ? DEFAULT_SHOP_SETTINGS.logoUrl : '/quick-bill-logo.png'),
-      updatedAt: new Date().toISOString(),
-    };
-    await enqueueSet('settings', 'shop_settings', finalSettings);
+    let finalSettings: ShopSettings;
+    if (options?.isShopMigration) {
+      const rawBackupLogo = typeof backup.settings.logoUrl === 'string' ? backup.settings.logoUrl.trim() : '';
+      const sanitizedMigrationLogo =
+        rawBackupLogo && rawBackupLogo !== '/logo.jpg' ? rawBackupLogo : '/quick-bill-logo.png';
+      finalSettings = {
+        ...backup.settings,
+        logoUrl: sanitizedMigrationLogo,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      const customLogo = getStoredCustomLogo(shopId);
+      const baseDefaults = getDefaultBaseSettingsForShop(shopId);
+      const rawBackupLogo = typeof backup.settings.logoUrl === 'string' ? backup.settings.logoUrl.trim() : '';
+      const sanitizedBackupLogo =
+        shopId !== DEFAULT_MAIN_SHOP_ID && rawBackupLogo === '/logo.jpg' ? '' : rawBackupLogo;
+      finalSettings = {
+        ...backup.settings,
+        logoUrl:
+          sanitizedBackupLogo &&
+          sanitizedBackupLogo !== '/logo.jpg' &&
+          sanitizedBackupLogo !== '/quick-bill-logo.png'
+            ? sanitizedBackupLogo
+            : customLogo || sanitizedBackupLogo || baseDefaults.logoUrl || (shopId === DEFAULT_MAIN_SHOP_ID ? DEFAULT_SHOP_SETTINGS.logoUrl : '/quick-bill-logo.png'),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    await enqueueSet('settings', 'shop_settings', finalSettings, !options?.isShopMigration);
   }
 
   if (backup.balancePools) {
-    await enqueueSet('balancePools', 'main_pools', {
-      ...backup.balancePools,
-      updatedAt: new Date().toISOString(),
-    });
+    await enqueueSet(
+      'balancePools',
+      'main_pools',
+      {
+        ...backup.balancePools,
+        updatedAt: new Date().toISOString(),
+      },
+      !options?.isShopMigration
+    );
   }
 
   if (opCount > 0) {
@@ -3481,6 +3504,7 @@ export interface PulledCloudSnapshot {
   saleOrders: SaleOrder[];
   creditDebitNotes: CreditDebitNote[];
   partyPayments: PartyPaymentRecord[];
+  globalPublicVerifyUrl?: string;
 }
 
 export async function pullShopSnapshotOnce(
@@ -3525,6 +3549,7 @@ export async function pullShopSnapshotOnce(
       saleOrdersSnap,
       creditDebitNotesSnap,
       partyPaymentsSnap,
+      globalVerifySnap,
     ] = await Promise.all([
       getDocs(collection(db, 'shopTenants')),
       getDocs(collection(db, 'appUsers')),
@@ -3555,6 +3580,7 @@ export async function pullShopSnapshotOnce(
       getDocs(getShopCollectionRef('saleOrders', shopId)),
       getDocs(getShopCollectionRef('creditDebitNotes', shopId)),
       getDocs(getShopCollectionRef('partyPayments', shopId)),
+      getDocFromServer(doc(db, 'globalConfig', 'public_verify')).catch(() => null),
     ]);
 
     const collect = <T extends { id: string }>(snap: any, deleted?: Set<string>): T[] => {
@@ -3596,6 +3622,12 @@ export async function pullShopSnapshotOnce(
       balancePools = poolsSnap.data() as BalanceTransferPools;
     }
 
+    let globalPublicVerifyUrl: string | undefined;
+    if (globalVerifySnap && globalVerifySnap.exists()) {
+      const data = globalVerifySnap.data() as { publicVerifyBaseUrl?: string };
+      globalPublicVerifyUrl = setGlobalPublicVerifyBaseUrl(data?.publicVerifyBaseUrl || '');
+    }
+
     markCloudSyncTimestamp(undefined, shopId);
     return {
       shopTenants,
@@ -3627,6 +3659,7 @@ export async function pullShopSnapshotOnce(
       saleOrders: collect<SaleOrder>(saleOrdersSnap, getDeletedSaleOrderIds()),
       creditDebitNotes: collect<CreditDebitNote>(creditDebitNotesSnap, getDeletedCreditDebitNoteIds()),
       partyPayments: collect<PartyPaymentRecord>(partyPaymentsSnap, getDeletedPartyPaymentIds()),
+      globalPublicVerifyUrl,
     };
   } catch (err) {
     console.warn('[Cloud Pull] One-shot pull warning:', err);
@@ -3702,7 +3735,8 @@ export async function syncPublicShopBranding(
     return;
   }
   const cleanShopName = (shopName || 'Shop').trim().slice(0, 250) || 'Shop';
-  const rawLogo = typeof logoUrl === 'string' ? logoUrl.trim() : '';
+  const hasLogoArg = typeof logoUrl === 'string';
+  const rawLogo = hasLogoArg ? logoUrl.trim() : '';
   const sanitizedLogo =
     cleanShopId !== DEFAULT_MAIN_SHOP_ID && rawLogo === '/logo.jpg'
       ? '/quick-bill-logo.png'
@@ -3711,7 +3745,7 @@ export async function syncPublicShopBranding(
   const payload = cleanForFirestore({
     id: cleanShopId,
     shopName: cleanShopName,
-    logoUrl: safeLogo,
+    ...(hasLogoArg ? { logoUrl: safeLogo } : {}),
     updatedAt: new Date().toISOString(),
   });
   try {

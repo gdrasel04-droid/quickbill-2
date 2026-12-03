@@ -16,6 +16,7 @@ const SUPER_ADMIN_EMAIL = 'quickbill202@gmail.com';
 let mainWindow = null;
 let waService = null;
 let isSuperAdminSession = false;
+let isUrlSetupActive = false;
 let lastUrlLoadFailed = false;
 let currentTargetOrigin = '';
 let updaterInitialized = false;
@@ -25,8 +26,11 @@ let desktopUpdatePromptedVersion = '';
 let isDownloadingDesktopUpdate = false;
 
 function sanitizeShopUrl(rawUrl) {
-  const trimmed = String(rawUrl || '').trim();
+  let trimmed = String(rawUrl || '').trim();
   if (!trimmed) return '';
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$/i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -121,6 +125,8 @@ function buildUrlSetupHtml(currentUrl = '') {
     input:focus { border-color: #2563eb; }
     button { margin-top: 14px; width: 100%; padding: 12px; border: none; border-radius: 10px; background: #059669; color: #fff; font-size: 14px; font-weight: 800; cursor: pointer; }
     button:hover { background: #047857; }
+    .btn-secondary { margin-top: 8px; background: #e2e8f0; color: #0f172a; font-size: 13px; }
+    .btn-secondary:hover { background: #cbd5e1; }
     .err { margin-top: 10px; color: #be123c; font-size: 12px; font-weight: 700; display: none; }
     .note { margin-top: 16px; padding: 10px 12px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; font-size: 11.5px; color: #065f46; line-height: 1.45; }
   </style>
@@ -128,10 +134,11 @@ function buildUrlSetupHtml(currentUrl = '') {
 <body>
   <div class="card">
     <h1>Quick BILL POS — PC Desktop Launcher</h1>
-    <p>Enter your Netlify app URL once below. From the next launch onward, the desktop app will open your POS directly with Silent Thermal Print &amp; 1-Way WhatsApp enabled.</p>
-    <label for="shopUrl">Netlify App URL (https://...)</label>
-    <input id="shopUrl" type="url" placeholder="https://your-shop-name.netlify.app" value="${safeCurrent}" autofocus />
+    <p>Enter your POS Web App URL once below (Netlify, Vercel, Cloudflare Pages, or custom HTTPS domain). From the next launch onward, the desktop app will open your POS directly with Silent Thermal Print &amp; 1-Way WhatsApp enabled.</p>
+    <label for="shopUrl">Web App URL — Netlify / Vercel / Cloudflare (https://...)</label>
+    <input id="shopUrl" type="url" placeholder="https://your-shop.pages.dev or .vercel.app or .netlify.app" value="${safeCurrent}" autofocus />
     <button id="launchBtn">Save &amp; Launch POS App</button>
+    ${safeCurrent ? '<button id="backBtn" type="button" class="btn-secondary">Back to Current POS App</button>' : ''}
     <div id="err" class="err"></div>
     <div class="note">
       ✓ Silent Thermal Print Bridge Active<br/>
@@ -141,6 +148,7 @@ function buildUrlSetupHtml(currentUrl = '') {
   <script>
     const input = document.getElementById('shopUrl');
     const btn = document.getElementById('launchBtn');
+    const backBtn = document.getElementById('backBtn');
     const errEl = document.getElementById('err');
     async function submit() {
       errEl.style.display = 'none';
@@ -157,6 +165,11 @@ function buildUrlSetupHtml(currentUrl = '') {
       }
     }
     btn.addEventListener('click', submit);
+    if (backBtn && window.electronAPI && typeof window.electronAPI.cancelShopUrl === 'function') {
+      backBtn.addEventListener('click', () => {
+        void window.electronAPI.cancelShopUrl();
+      });
+    }
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   </script>
 </body>
@@ -758,14 +771,19 @@ async function checkDesktopUpdates(interactive = false) {
 async function openTargetInMainWindow(targetUrl) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (targetUrl) {
+    isUrlSetupActive = false;
     try {
       currentTargetOrigin = new URL(targetUrl).origin;
     } catch {
       currentTargetOrigin = '';
     }
+    if (waService && typeof waService.setAllowedOrigin === 'function') {
+      waService.setAllowedOrigin(currentTargetOrigin);
+    }
     lastUrlLoadFailed = false;
     await mainWindow.loadURL(targetUrl);
   } else {
+    isUrlSetupActive = true;
     currentTargetOrigin = '';
     await mainWindow.loadURL(
       'data:text/html;charset=utf-8,' + encodeURIComponent(buildUrlSetupHtml(readSavedShopUrl()))
@@ -800,11 +818,12 @@ function buildAppMenu() {
         },
         {
           label: canChangeUrl
-            ? 'Change Netlify / Shop URL'
-            : 'Change Netlify / Shop URL (Super Admin Only)',
+            ? 'Change Web App / Shop URL'
+            : 'Change Web App / Shop URL (Super Admin Only)',
           enabled: canChangeUrl,
           click: () => {
             if (!mainWindow || !canEditShopUrl()) return;
+            isUrlSetupActive = true;
             void mainWindow.loadURL(
               'data:text/html;charset=utf-8,' +
                 encodeURIComponent(buildUrlSetupHtml(readSavedShopUrl()))
@@ -907,8 +926,12 @@ async function createWindow() {
 
   mainWindow.webContents.on('did-start-navigation', (_event, url, _isInPlace, isMainFrame) => {
     if (!isMainFrame) return;
+    const strUrl = String(url || '');
+    if (isUrlSetupActive && strUrl.startsWith('data:text/html')) {
+      return;
+    }
     try {
-      const nextOrigin = /^https?:\/\//i.test(url) ? new URL(url).origin : '';
+      const nextOrigin = /^https?:\/\//i.test(strUrl) ? new URL(strUrl).origin : '';
       if (nextOrigin !== currentTargetOrigin) {
         if (isSuperAdminSession) {
           isSuperAdminSession = false;
@@ -1006,7 +1029,7 @@ ipcMain.handle('quickbill:set-shop-url', async (_event, rawUrl) => {
   if (!canEditShopUrl()) {
     return {
       ok: false,
-      error: 'Locked: Only Super Admin (quickbill202@gmail.com) can change the Netlify / Shop URL.',
+      error: 'Locked: Only Super Admin (quickbill202@gmail.com) can change the Shop Web App URL.',
     };
   }
   try {
@@ -1016,6 +1039,15 @@ ipcMain.handle('quickbill:set-shop-url', async (_event, rawUrl) => {
   } catch (err) {
     return { ok: false, error: err?.message || 'Invalid URL.' };
   }
+});
+
+ipcMain.handle('quickbill:cancel-shop-url', async () => {
+  const fallback = readSavedShopUrl() || resolveInitialUrl();
+  if (fallback) {
+    await openTargetInMainWindow(fallback);
+    return { ok: true, url: fallback };
+  }
+  return { ok: false };
 });
 
 ipcMain.handle('quickbill:get-printers', async () => {

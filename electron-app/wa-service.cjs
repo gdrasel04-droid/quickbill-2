@@ -31,6 +31,16 @@ const silentLogger = {
   error: () => {},
 };
 
+let dynamicAllowedOrigin = '';
+
+function setDynamicAllowedOrigin(origin) {
+  try {
+    dynamicAllowedOrigin = origin ? new URL(origin).origin : '';
+  } catch {
+    dynamicAllowedOrigin = '';
+  }
+}
+
 function isAllowedOrigin(origin) {
   if (!origin || origin === 'null') return true;
   if (
@@ -45,10 +55,14 @@ function isAllowedOrigin(origin) {
   }
   try {
     const parsed = new URL(origin);
+    if (dynamicAllowedOrigin && parsed.origin === dynamicAllowedOrigin) {
+      return true;
+    }
     return (
       parsed.hostname.endsWith('.netlify.app') ||
       parsed.hostname.endsWith('.vercel.app') ||
       parsed.hostname.endsWith('.pages.dev') ||
+      parsed.hostname.endsWith('.workers.dev') ||
       parsed.hostname.endsWith('.run.app') ||
       parsed.hostname.endsWith('.aistudio.google.com')
     );
@@ -108,7 +122,7 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
       const raw = fs.readFileSync(credsPath, 'utf8');
       if (!raw || raw.length < 10) return false;
       const parsed = JSON.parse(raw);
-      return Boolean(parsed && parsed.registered === true && (parsed.me?.id || parsed.noiseKey));
+      return Boolean(parsed && (parsed.registered === true || parsed.me?.id) && (parsed.me?.id || parsed.noiseKey));
     } catch {
       return false;
     }
@@ -279,10 +293,16 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
       return session.connectPromise;
     }
 
+    // Set connecting state synchronously so concurrent getWhatsAppStatus() returns 'connecting' immediately
+    session.manualDisconnect = false;
+    session.status = 'connecting';
+    session.lastError = null;
+
     const runConnect = async () => {
       session.generation += 1;
       const myGen = session.generation;
       session.manualDisconnect = false;
+      session.status = 'connecting';
       session.lastError = null;
       clearReconnectTimer(session);
 
@@ -723,7 +743,11 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
     return new Promise((resolve, reject) => {
       server = http.createServer(async (req, res) => {
         const origin = req.headers.origin;
-        if (origin && isAllowedOrigin(origin)) {
+        const hasAppHeader = req.headers['x-quickbill-client'] === 'pos-web';
+        const reqAccessHeaders = String(req.headers['access-control-request-headers'] || '').toLowerCase();
+        const isAppPreflight =
+          req.method === 'OPTIONS' && reqAccessHeaders.includes('x-quickbill-client');
+        if (origin && (isAllowedOrigin(origin) || hasAppHeader || isAppPreflight)) {
           res.setHeader('Access-Control-Allow-Origin', origin);
           res.setHeader('Access-Control-Allow-Credentials', 'true');
           res.setHeader('Vary', 'Origin');
@@ -743,7 +767,6 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
           return;
         }
 
-        const hasAppHeader = req.headers['x-quickbill-client'] === 'pos-web';
         if (origin && !hasAppHeader && !isAllowedOrigin(origin)) {
           sendJson(res, 403, { error: 'Origin not permitted.' });
           return;
@@ -810,7 +833,11 @@ function createWhatsAppDesktopService(sessionsRootDir, port = 3777) {
     }
   }
 
-  return { start, stop };
+  return {
+    start,
+    stop,
+    setAllowedOrigin: setDynamicAllowedOrigin,
+  };
 }
 
 module.exports = { createWhatsAppDesktopService };

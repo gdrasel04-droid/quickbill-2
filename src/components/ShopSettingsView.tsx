@@ -41,10 +41,18 @@ import {
   Wifi,
   WifiOff,
   CreditCard,
+  Edit3,
 } from 'lucide-react';
 import { A4InvoiceTheme, ShopCountry, ShopSettings } from '../types';
 import { Language } from '../utils/i18n';
-import { getCurrencyDecimals, getShopCountryLabels, optimizeImageForStorage, resolveShopCountry } from '../utils/helpers';
+import {
+  DEFAULT_WHATSAPP_CORE_TEMPLATE,
+  formatWhatsAppCoreMessage,
+  getCurrencyDecimals,
+  getShopCountryLabels,
+  optimizeImageForStorage,
+  resolveShopCountry,
+} from '../utils/helpers';
 import { A4_INVOICE_THEMES, getA4ThemeConfig } from '../utils/a4Themes';
 import { getCurrencyDisplayInfo, getInvoiceVisualPalette } from '../utils/invoiceFormatting';
 import { VatQrCodeView } from './VatQrCodeView';
@@ -53,8 +61,10 @@ import { DEFAULT_MAIN_SHOP_ID } from '../utils/rbac';
 import {
   connectWhatsAppBackend,
   disconnectWhatsAppBackend,
+  getCachedWhatsAppBackendStatus,
   getWhatsAppBackendStatus,
   resolveEffectiveWhatsAppBackendInfo,
+  subscribeWhatsAppBackendStatus,
   WhatsAppBackendStatusResponse,
 } from '../utils/whatsappBackendClient';
 import {
@@ -107,6 +117,9 @@ function buildSettingsFormState(settings: ShopSettings, language: Language): Sho
     invoiceFooterNote: settings.invoiceFooterNote ?? '',
     autoDownloadInvoiceOnWhatsApp: settings.autoDownloadInvoiceOnWhatsApp ?? false,
     whatsAppTargetApp: settings.whatsAppTargetApp || 'web',
+    whatsappHeader: settings.whatsappHeader ?? '',
+    whatsappFooter: settings.whatsappFooter ?? '',
+    whatsappCoreTemplate: settings.whatsappCoreTemplate ?? '',
     invoiceStartNumber: settings.invoiceStartNumber ?? 1,
     nextInvoiceSeq: settings.nextInvoiceSeq,
     language: (language === 'en' || settings.language === 'en' ? 'en' : 'bn') as Language,
@@ -176,12 +189,16 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
   } | null>(null);
 
   // Real Baileys WhatsApp QR Backend State (Zero Demo Numbers, Strictly 1-Way Send Only)
-  const [waBackendStatus, setWaBackendStatus] = useState<WhatsAppBackendStatusResponse | null>(null);
+  const [waBackendStatus, setWaBackendStatus] = useState<WhatsAppBackendStatusResponse | null>(() =>
+    getCachedWhatsAppBackendStatus(effectiveShopId)
+  );
   const [waActionBusy, setWaActionBusy] = useState(false);
   const [waBackendError, setWaBackendError] = useState<string | null>(null);
   const [showElectronSnippet, setShowElectronSnippet] = useState(false);
   const [electronSnippetCopied, setElectronSnippetCopied] = useState(false);
   const [showCustomWaBackend, setShowCustomWaBackend] = useState(false);
+  const [isEditingCoreTemplate, setIsEditingCoreTemplate] = useState(false);
+  const [waPreviewType, setWaPreviewType] = useState<'auto' | 'sale' | 'tax' | 'purchase' | 'repair'>('auto');
   const [detectedPrinters, setDetectedPrinters] = useState<DetectedPrinterInfo[]>([]);
   const [testPrintBusy, setTestPrintBusy] = useState(false);
   const [printerSetupNotice, setPrinterSetupNotice] = useState<{
@@ -189,14 +206,30 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
     message: string;
   } | null>(null);
   const effectiveShopIdRef = useRef<string>(effectiveShopId);
+  const autoReconnectAttemptedRef = useRef<string>('');
   const silentBridgeInfo = getSilentPrintBridgeInfo();
   const effectiveWaBackend = resolveEffectiveWhatsAppBackendInfo(formData.whatsappBackendUrl);
 
   useEffect(() => {
     effectiveShopIdRef.current = effectiveShopId;
-    setWaBackendStatus(null);
+    autoReconnectAttemptedRef.current = '';
+    setWaBackendStatus(getCachedWhatsAppBackendStatus(effectiveShopId));
     setWaBackendError(null);
+    setIsEditingCoreTemplate(false);
   }, [effectiveShopId]);
+
+  useEffect(() => {
+    return subscribeWhatsAppBackendStatus((latest) => {
+      if (latest.shopId === effectiveShopIdRef.current) {
+        setWaBackendStatus(latest);
+        if (latest.status === 'connected') {
+          setWaBackendError(null);
+        } else if (latest.lastError) {
+          setWaBackendError(latest.lastError);
+        }
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (silentBridgeInfo.hasSilentBridge) {
@@ -211,6 +244,21 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
       if (effectiveShopIdRef.current !== targetShop || status.shopId !== targetShop) return;
       setWaBackendStatus(status);
       setWaBackendError(status.lastError || null);
+      if (
+        status.hasSavedCreds &&
+        (status.status === 'disconnected' || status.status === 'error') &&
+        autoReconnectAttemptedRef.current !== targetShop
+      ) {
+        autoReconnectAttemptedRef.current = targetShop;
+        void connectWhatsAppBackend(targetShop, false, formData.whatsappBackendUrl)
+          .then((nextStatus) => {
+            if (effectiveShopIdRef.current === targetShop && nextStatus.shopId === targetShop) {
+              setWaBackendStatus(nextStatus);
+              setWaBackendError(nextStatus.lastError || null);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err: any) {
       if (effectiveShopIdRef.current !== targetShop) return;
       setWaBackendError(err?.message || 'Unable to reach WhatsApp backend server.');
@@ -225,17 +273,19 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
 
   useEffect(() => {
     const st = waBackendStatus?.shopId === effectiveShopId ? waBackendStatus?.status : null;
-    if (
-      (activeTab !== 'whatsapp' && activeTab !== 'all') ||
-      (st !== 'connecting' && st !== 'qr_ready')
-    ) {
+    const hasSaved = Boolean(waBackendStatus?.shopId === effectiveShopId && waBackendStatus?.hasSavedCreds);
+    const shouldPoll =
+      st === 'connecting' ||
+      st === 'qr_ready' ||
+      (hasSaved && st !== 'connected');
+    if ((activeTab !== 'whatsapp' && activeTab !== 'all') || !shouldPoll) {
       return;
     }
     const timer = setInterval(() => {
       void refreshWaBackendStatus();
     }, 2000);
     return () => clearInterval(timer);
-  }, [activeTab, waBackendStatus?.status, waBackendStatus?.shopId, effectiveShopId, formData.whatsappBackendUrl]);
+  }, [activeTab, waBackendStatus?.status, waBackendStatus?.hasSavedCreds, waBackendStatus?.shopId, effectiveShopId, formData.whatsappBackendUrl]);
 
   const handleWaConnect = async (forceFreshQr: boolean = false) => {
     const targetShop = effectiveShopId;
@@ -565,6 +615,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
       ctrlPPrintFormat: formData.ctrlPPrintFormat || 'thermal-80',
       ctrlPAutoPrintAndWhatsApp: formData.ctrlPAutoPrintAndWhatsApp ?? true,
       whatsappBackendUrl: (formData.whatsappBackendUrl || '').trim(),
+      whatsappHeader: (formData.whatsappHeader || '').trim(),
+      whatsappFooter: (formData.whatsappFooter || '').trim(),
+      whatsappCoreTemplate: isSuperAdmin
+        ? (formData.whatsappCoreTemplate || '').trim()
+        : (settings.whatsappCoreTemplate || '').trim(),
       enableCardFee: formData.enableCardFee ?? false,
       cardFeePercent: formData.enableCardFee
         ? Math.max(0, Math.min(50, +(Number(formData.cardFeePercent) || 0).toFixed(4)))
@@ -876,11 +931,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     <p className="text-[11px] text-slate-500">
                       {isBD
                         ? isBn
-                          ? 'বাংলাদেশ মূল্য সংযোজন কর ও সম্পূরক শুল্ক আইন অনুযায়ী ১৫%/৭.৫%/৫% ভ্যাট ও ১৩-ডিজিট BIN/মূসক।'
-                          : 'Compliant with Bangladesh Value Added Tax & Supplementary Duty Act (13-digit BIN / Mushak-6.3).'
+                          ? 'বাংলাদেশ ভ্যাট ও মূসক নিয়ম অনুযায়ী ১৫%/৭.৫%/৫% ভ্যাট ও ১৩-ডিজিট BIN/মূসক।'
+                          : 'Configured for Bangladesh NBR VAT rates (15% / 7.5% / 5%) & 13-digit BIN.'
                         : isBn
-                        ? 'বাহরাইন জাতীয় রাজস্ব সংস্থা (NBR) আইন মোতাবেক ১০% ভ্যাট, ১৫-ডিজিট TRN ও ইনভয়েস রুলস।'
-                        : 'Compliant with Kingdom of Bahrain National Bureau for Revenue (NBR) Decree-Law No. (48) of 2018.'}
+                        ? 'বাহরাইন জাতীয় রাজস্ব সংস্থা (NBR) অনুযায়ী ১০% ভ্যাট, ১৫-ডিজিট TRN ও ট্যাক্স ইনভয়েস।'
+                        : 'Configured for Kingdom of Bahrain National Bureau for Revenue (NBR) 10% VAT & 15-digit TRN.'}
                     </p>
                   </div>
                 </div>
@@ -1216,11 +1271,11 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       <p className="text-[11px] text-blue-800 leading-relaxed">
                         {isBD
                           ? isBn
-                            ? 'বাংলাদেশ ভ্যাট ও সম্পূরক শুল্ক আইন অনুযায়ী সাপ্লায়ারকে পণ্য ক্রয়ের সময় প্রদত্ত ইনপুট ভ্যাট (মূসক-৬.৩ অনুযায়ী) বিক্রয়ের আউটপুট ভ্যাট থেকে সমন্বয়/বাদ দেওয়া হয়। বিস্তারিত দেখতে "ভ্যাট ও অডিট রিপোর্ট" পেইজ ব্যবহার করুন।'
-                            : 'Under Bangladesh VAT rules, Input VAT paid to registered suppliers is offset against Output VAT collected from sales. View details in the VAT & Audit Report page.'
+                            ? 'পণ্য ক্রয়ের সময় সাপ্লায়ারকে প্রদত্ত ইনপুট ভ্যাট (মূসক-৬.৩ অনুযায়ী) বিক্রয়ের আউটপুট ভ্যাট থেকে সমন্বয়/বাদ দেওয়া হয়। বিস্তারিত দেখতে "ভ্যাট ও অডিট রিপোর্ট" পেইজ ব্যবহার করুন।'
+                            : 'Input VAT paid to registered suppliers is subtracted from Output VAT collected from sales. View details in the VAT & Audit Report page.'
                           : isBn
-                          ? 'বাহরাইন আইন (Decree-Law No. 48 of 2018, ধারা ৪১ ও ৪২) অনুসারে সরবরাহকারীকে (সাপ্লায়ার) মালামাল ক্রয়ের সময় প্রদত্ত ভ্যাট গ্রাহক থেকে আদায়কৃত ভ্যাট থেকে সম্পূর্ণ বিয়োগ (মাইনাস) হবে। NBR-কে শুধু নেট পার্থক্য দিতে হয়। বিস্তারিত দেখতে "ভ্যাট ও NBR অডিট" পেইজ ব্যবহার করুন।'
-                          : 'Under Bahrain Decree-Law No. (48) of 2018 (Art. 41 & 42), VAT paid to registered suppliers on business purchases is fully subtracted from customer Output VAT. Only the net difference is payable to NBR.'}
+                          ? 'সাপ্লায়ার বা খরচের বিলে প্রদত্ত ভ্যাট (Input VAT) গ্রাহক থেকে আদায়কৃত ভ্যাট (Output VAT) থেকে বিয়োগ (মাইনাস) হবে। NBR-কে শুধু নেট পার্থক্য দিতে হয়। বিস্তারিত দেখতে "ভ্যাট ও NBR অডিট" পেইজ ব্যবহার করুন।'
+                          : 'Input VAT paid on registered supplier purchases and VAT-able business expenses is subtracted from customer Output VAT collected. Only the net difference is payable to NBR.'}
                       </p>
                     </div>
 
@@ -3696,62 +3751,218 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     />
                   </div>
 
-                  {/* Core Standard Message Card (Hardcoded Core Template) */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 flex items-center justify-between">
-                      <span>Standard Core Transaction Message (Fixed Format)</span>
-                      <span className="bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-mono">Core Template</span>
-                    </div>
-                    <pre className="font-mono text-[11px] text-slate-700 whitespace-pre-wrap bg-white p-2.5 rounded-lg border border-slate-200/80">
-{`Greetings from ${formData.shopName || 'Bulbul Phones & Electronics'}
-We are pleased to have you as a valuable customer. Please find the details of your transaction.
+                  {/* Core Standard Message Card (Super Admin Editable) */}
+                  {(() => {
+                    const previewShopName = formData.shopName || 'Bulbul Phones & Electronics';
+                    const previewCurrency = formData.currency || 'BHD';
+                    const sampleDecimals = getCurrencyDecimals(previewCurrency);
+                    const sampleAmt = `15.${'0'.repeat(sampleDecimals)} ${previewCurrency}`;
+                    const sampleBal = `0.${'0'.repeat(sampleDecimals)} ${previewCurrency}`;
+                    const resolvedPreviewTitle =
+                      waPreviewType === 'tax'
+                        ? 'Tax Invoice'
+                        : waPreviewType === 'purchase'
+                        ? 'Purchase Invoice'
+                        : waPreviewType === 'repair'
+                        ? 'Repair Ticket'
+                        : waPreviewType === 'sale'
+                        ? 'Sale Invoice'
+                        : formData.enableVat
+                        ? 'Tax Invoice'
+                        : 'Sale Invoice';
+                    const sampleRecordId =
+                      resolvedPreviewTitle === 'Purchase Invoice'
+                        ? 'PUR-2026-0001'
+                        : resolvedPreviewTitle === 'Repair Ticket'
+                        ? 'REP-0001'
+                        : 'INV-2026-0001';
+                    const corePreviewOnly = formatWhatsAppCoreMessage({
+                      template: formData.whatsappCoreTemplate,
+                      shopName: previewShopName,
+                      transactionTitle: resolvedPreviewTitle,
+                      recordId: sampleRecordId,
+                      dateLabel: 'Dec 2, 2026',
+                      amountLabel: sampleAmt,
+                      balanceLabel: sampleBal,
+                    });
+                    const fullPreviewMessage = formatWhatsAppCoreMessage({
+                      template: formData.whatsappCoreTemplate,
+                      shopName: previewShopName,
+                      transactionTitle: resolvedPreviewTitle,
+                      recordId: sampleRecordId,
+                      dateLabel: 'Dec 2, 2026',
+                      amountLabel: sampleAmt,
+                      balanceLabel: sampleBal,
+                      settings: {
+                        ...formData,
+                        whatsappHeader: formData.whatsappHeader,
+                        whatsappFooter: formData.whatsappFooter,
+                      },
+                    });
 
-Sale Invoice :
-Invoice Amount: 15.000 ${formData.currency || 'BHD'}
-Balance: 0.000 ${formData.currency || 'BHD'}
+                    return (
+                      <>
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              {isSuperAdmin
+                                ? 'Standard Core Transaction Message (Super Admin Editable)'
+                                : 'Standard Core Transaction Message (Fixed Format)'}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-mono">
+                                Core Template
+                              </span>
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!isEditingCoreTemplate && !(formData.whatsappCoreTemplate || '').trim()) {
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        whatsappCoreTemplate: DEFAULT_WHATSAPP_CORE_TEMPLATE,
+                                      }));
+                                    }
+                                    setIsEditingCoreTemplate((prev) => !prev);
+                                  }}
+                                  className={`px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                    isEditingCoreTemplate
+                                      ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                                      : 'bg-blue-600 text-white hover:bg-blue-500'
+                                  }`}
+                                >
+                                  <Edit3 className="w-2.5 h-2.5" />
+                                  <span>{isEditingCoreTemplate ? 'Done' : 'Edit'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
 
-Thanks for doing business with us.
-Regards,
-${formData.shopName || 'Bulbul Phones & Electronics'}`}
-                    </pre>
-                  </div>
+                          {/* Transaction Type Preview Switcher */}
+                          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                            <span className="text-slate-500 font-semibold mr-1">Auto Title Preview:</span>
+                            {(
+                              [
+                                { id: 'auto', label: `Auto (${formData.enableVat ? 'Tax Invoice' : 'Sale Invoice'})` },
+                                { id: 'sale', label: 'Sale Invoice' },
+                                { id: 'tax', label: 'Tax Invoice (VAT)' },
+                                { id: 'purchase', label: 'Purchase Invoice' },
+                                { id: 'repair', label: 'Repair Ticket' },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setWaPreviewType(tab.id)}
+                                className={`px-2 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                                  waPreviewType === tab.id
+                                    ? 'bg-slate-800 text-white'
+                                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
 
-                  {/* Custom Footer Note (After message) */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1">
-                      Custom Footer Note (Optional - placed after the message)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={formData.whatsappFooter || ''}
-                      onChange={(e) => setFormData({ ...formData, whatsappFooter: e.target.value })}
-                      placeholder="e.g. For inquiries or warranty claims, call our hotline: +973 33782356"
-                      className="w-full text-xs p-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-                    />
-                  </div>
+                          {isSuperAdmin && isEditingCoreTemplate ? (
+                            <div className="space-y-2 bg-white p-2.5 rounded-lg border border-blue-200">
+                              <textarea
+                                rows={10}
+                                value={formData.whatsappCoreTemplate ?? DEFAULT_WHATSAPP_CORE_TEMPLATE}
+                                onChange={(e) =>
+                                  setFormData({
+                                    ...formData,
+                                    whatsappCoreTemplate: e.target.value,
+                                  })
+                                }
+                                placeholder={DEFAULT_WHATSAPP_CORE_TEMPLATE}
+                                className="w-full font-mono text-[11px] text-slate-800 p-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50/50"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                                  <span className="font-semibold text-slate-700">Auto Tokens:</span>
+                                  {[
+                                    '{shop_name}',
+                                    '{transaction_title}',
+                                    '{invoice_id}',
+                                    '{date}',
+                                    '{amount}',
+                                    '{balance}',
+                                  ].map((token) => (
+                                    <button
+                                      key={token}
+                                      type="button"
+                                      onClick={() =>
+                                        setFormData((prev) => ({
+                                          ...prev,
+                                          whatsappCoreTemplate: `${
+                                            prev.whatsappCoreTemplate ?? DEFAULT_WHATSAPP_CORE_TEMPLATE
+                                          }${
+                                            (prev.whatsappCoreTemplate ?? DEFAULT_WHATSAPP_CORE_TEMPLATE).endsWith('\n')
+                                              ? ''
+                                              : ' '
+                                          }${token}`,
+                                        }))
+                                      }
+                                      className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 font-mono border border-slate-200 cursor-pointer"
+                                    >
+                                      {token}
+                                    </button>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      whatsappCoreTemplate: DEFAULT_WHATSAPP_CORE_TEMPLATE,
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Reset Default</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <pre className="font-mono text-[11px] text-slate-700 whitespace-pre-wrap bg-white p-2.5 rounded-lg border border-slate-200/80">
+                              {corePreviewOnly}
+                            </pre>
+                          )}
+                        </div>
 
-                  {/* Live Complete Message Preview */}
-                  {(formData.whatsappHeader || formData.whatsappFooter) && (
-                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 text-xs space-y-1">
-                      <span className="text-[10.5px] font-bold text-emerald-900 block">
-                        Live Preview (What customer receives in WhatsApp):
-                      </span>
-                      <pre className="font-mono text-[11px] text-slate-800 whitespace-pre-wrap bg-white p-2.5 rounded-lg border border-emerald-200">
-                        {formData.whatsappHeader?.trim() ? `${formData.whatsappHeader.trim()}\n\n` : ''}
-{`Greetings from ${formData.shopName || 'Bulbul Phones & Electronics'}
-We are pleased to have you as a valuable customer. Please find the details of your transaction.
+                        {/* Custom Footer Note (After message) */}
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800 mb-1">
+                            Custom Footer Note (Optional - placed after the message)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={formData.whatsappFooter || ''}
+                            onChange={(e) => setFormData({ ...formData, whatsappFooter: e.target.value })}
+                            placeholder="e.g. For inquiries or warranty claims, call our hotline: +973 33782356"
+                            className="w-full text-xs p-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                          />
+                        </div>
 
-Sale Invoice :
-Invoice Amount: 15.000 ${formData.currency || 'BHD'}
-Balance: 0.000 ${formData.currency || 'BHD'}
-
-Thanks for doing business with us.
-Regards,
-${formData.shopName || 'Bulbul Phones & Electronics'}`}
-                        {formData.whatsappFooter?.trim() ? `\n\n${formData.whatsappFooter.trim()}` : ''}
-                      </pre>
-                    </div>
-                  )}
+                        {/* Live Complete Message Preview */}
+                        {(formData.whatsappHeader?.trim() ||
+                          formData.whatsappFooter?.trim() ||
+                          formData.whatsappCoreTemplate?.trim()) && (
+                          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 text-xs space-y-1">
+                            <span className="text-[10.5px] font-bold text-emerald-900 block">
+                              Live Preview (What customer receives in WhatsApp — {resolvedPreviewTitle}):
+                            </span>
+                            <pre className="font-mono text-[11px] text-slate-800 whitespace-pre-wrap bg-white p-2.5 rounded-lg border border-emerald-200">
+                              {fullPreviewMessage}
+                            </pre>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="pt-2 flex justify-end">

@@ -52,6 +52,7 @@ import {
   Godown,
   InventoryItem,
   InventoryAdjustmentLog,
+  PartySupplierRecord,
   PurchaseRecord,
   PurchaseItem,
   ShopSettings,
@@ -135,6 +136,7 @@ export interface PurchaseTabDraft {
   tabLabel: string;
   supplierName: string;
   supplierPhone: string;
+  supplierVatTrn: string;
   poNo: string;
   poDate: string;
   billNumber: string;
@@ -165,6 +167,7 @@ export interface PurchaseTabDraft {
 interface PurchasesViewProps {
   purchases: PurchaseRecord[];
   inventory: InventoryItem[];
+  parties?: PartySupplierRecord[];
   godowns?: Godown[];
   stockTransfers?: StockTransferRecord[];
   bankAccounts?: BankAccount[];
@@ -223,6 +226,7 @@ const UNITS = ['NONE', 'PCS', 'BOX', 'SET', 'KG', 'METER'];
 export const PurchasesView: React.FC<PurchasesViewProps> = ({
   purchases,
   inventory,
+  parties = [],
   godowns = [],
   stockTransfers = [],
   bankAccounts = [],
@@ -359,6 +363,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     tabLabel: `Purchase #${tabNumber}`,
     supplierName: '',
     supplierPhone: '',
+    supplierVatTrn: '',
     poNo: '',
     poDate: todayIso,
     billNumber: generateNextSequentialId(`BILL-${year}-`, existingBillNos, 4, tabNumber),
@@ -735,34 +740,64 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     }
   };
 
-  // Existing unique suppliers extracted from previous purchases + custom directory (excluding deleted)
+  // Existing unique suppliers extracted from previous purchases + cloud parties + custom directory (excluding deleted)
   const supplierSuggestions = useMemo(() => {
     const map = new Map<string, SupplierEntry>();
 
-    // 1. Add historical purchase suppliers
+    // 1. Add cloud-synced parties directory first
+    parties.forEach((p) => {
+      const trimmed = p.name?.trim();
+      if (trimmed && !deletedSupplierNames.includes(trimmed.toLowerCase())) {
+        map.set(trimmed.toLowerCase(), {
+          id: p.id || `party-${trimmed.toLowerCase()}`,
+          name: trimmed,
+          phone: p.phone?.trim() || '',
+          vatTrn: p.vatTrn?.trim() || '',
+          address: p.address?.trim() || '',
+        });
+      }
+    });
+
+    // 2. Add historical purchase suppliers
     purchases.forEach((p) => {
       const trimmed = p.supplierName?.trim();
       if (trimmed && !deletedSupplierNames.includes(trimmed.toLowerCase())) {
-        if (!map.has(trimmed.toLowerCase())) {
-          map.set(trimmed.toLowerCase(), {
-            id: `pur-sup-${trimmed.toLowerCase()}`,
+        const key = trimmed.toLowerCase();
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, {
+            id: `pur-sup-${key}`,
             name: trimmed,
             phone: p.supplierPhone?.trim() || '',
+            vatTrn: p.supplierVatTrn?.trim() || '',
           });
+        } else {
+          if (!existing.phone && p.supplierPhone?.trim()) {
+            existing.phone = p.supplierPhone.trim();
+          }
+          if (!existing.vatTrn && p.supplierVatTrn?.trim()) {
+            existing.vatTrn = p.supplierVatTrn.trim();
+          }
         }
       }
     });
 
-    // 2. Add custom added/edited suppliers (these override or complement)
+    // 3. Add custom added/edited suppliers (these override or complement)
     customSuppliers.forEach((s) => {
       const trimmed = s.name.trim();
       if (trimmed && !deletedSupplierNames.includes(trimmed.toLowerCase())) {
-        map.set(trimmed.toLowerCase(), s);
+        const key = trimmed.toLowerCase();
+        const prev = map.get(key);
+        map.set(key, {
+          ...prev,
+          ...s,
+          vatTrn: s.vatTrn?.trim() || prev?.vatTrn || '',
+        });
       }
     });
 
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [purchases, customSuppliers, deletedSupplierNames]);
+  }, [parties, purchases, customSuppliers, deletedSupplierNames]);
 
   const [isSupplierDropdownOpen, setIsSupplierDropdownOpen] = useState(false);
   const [supplierSearchText, setSupplierSearchText] = useState('');
@@ -786,7 +821,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       id: `sup-${Date.now()}`,
       name: initialName || activeTab.supplierName || '',
       phone: activeTab.supplierPhone || '',
-      vatTrn: '',
+      vatTrn: activeTab.supplierVatTrn || '',
       address: '',
       notes: '',
     });
@@ -835,6 +870,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         ...prev,
         supplierName: '',
         supplierPhone: '',
+        supplierVatTrn: '',
       }));
     }
   };
@@ -883,6 +919,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       ...prev,
       supplierName: trimmedName,
       supplierPhone: trimmedPhone,
+      supplierVatTrn: (supplierForm.vatTrn || '').trim(),
     }));
 
     setIsSupplierModalOpen(false);
@@ -1853,6 +1890,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         id: purchaseId,
         supplierName: activeTab.supplierName.trim() || 'General Supplier',
         supplierPhone: activeTab.supplierPhone.trim() || undefined,
+        ...(activeTab.supplierVatTrn.trim() ? { supplierVatTrn: activeTab.supplierVatTrn.trim() } : {}),
         supplierInvoiceNo: activeTab.billNumber.trim() || undefined,
         date: parseSafeIsoDate(purchaseDate),
         items: purchaseItems,
@@ -2849,6 +2887,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                   ...prev,
                                   supplierName: s.name,
                                   supplierPhone: s.phone,
+                                  supplierVatTrn: s.vatTrn || '',
                                 }));
                                 setIsSupplierDropdownOpen(false);
                               }}
@@ -2891,24 +2930,45 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     </div>
                   )}
 
-                  <div className="mt-1.5 relative">
-                    <Phone className="w-3.5 h-3.5 text-emerald-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="tel"
-                      value={activeTab.supplierPhone}
-                      onChange={(e) =>
-                        updateActiveTab((prev) => ({
-                          ...prev,
-                          supplierPhone: e.target.value,
-                        }))
-                      }
-                      placeholder={
-                        isBn
-                          ? 'পার্টির WhatsApp নম্বর (উদা: +97333001122)'
-                          : 'Party WhatsApp Phone (e.g. +97333001122)'
-                      }
-                      className="w-full text-[11px] font-mono rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 bg-white"
-                    />
+                  <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <div className="relative">
+                      <Phone className="w-3.5 h-3.5 text-emerald-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="tel"
+                        value={activeTab.supplierPhone}
+                        onChange={(e) =>
+                          updateActiveTab((prev) => ({
+                            ...prev,
+                            supplierPhone: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          isBn
+                            ? 'পার্টির WhatsApp নম্বর (+973...)'
+                            : 'Party WhatsApp Phone (+973...)'
+                        }
+                        className="w-full text-[11px] font-mono rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 bg-white"
+                      />
+                    </div>
+                    <div className="relative">
+                      <ShieldCheck className="w-3.5 h-3.5 text-blue-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={activeTab.supplierVatTrn}
+                        onChange={(e) =>
+                          updateActiveTab((prev) => ({
+                            ...prev,
+                            supplierVatTrn: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          isBn
+                            ? 'সাপ্লায়ার VAT TRN (১৫ ডিজিট, ঐচ্ছিক)'
+                            : 'Supplier VAT TRN (15 digits, optional)'
+                        }
+                        className="w-full text-[11px] font-mono rounded-lg border border-slate-300 pl-8 pr-3 py-1.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                      />
+                    </div>
                   </div>
                 </div>
 

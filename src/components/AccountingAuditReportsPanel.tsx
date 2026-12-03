@@ -563,6 +563,9 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
         ['Balance Transfer / Remittance Pools', a.balanceTransferPools.toFixed(3)],
         ['Main Showroom Stock (FIFO Cost)', a.mainShowroomFifoStock.toFixed(3)],
         ['All Godowns Stock Total (FIFO Cost)', a.godownFifoStockTotal.toFixed(3)],
+        ...(a.vatCreditReceivable > 0
+          ? [['Recoverable VAT Credit Receivable', a.vatCreditReceivable.toFixed(3)]]
+          : []),
         ['TOTAL ASSETS', a.totalAssets.toFixed(3)],
       ],
     });
@@ -615,6 +618,9 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
           ['ASSET', 'Balance Transfer Pools', a.balanceTransferPools],
           ['ASSET', 'Main Showroom Stock (FIFO)', a.mainShowroomFifoStock],
           ...a.godownBreakdown.map((g) => ['ASSET (Godown)', g.label, g.amount]),
+          ...(a.vatCreditReceivable > 0
+            ? [['ASSET', 'Recoverable VAT Credit Receivable', a.vatCreditReceivable]]
+            : []),
           ['TOTAL ASSETS', '', a.totalAssets],
           ['LIABILITY', 'Supplier Purchase Payables', l.supplierPurchasePayables],
           ['LIABILITY', 'Used Phone Payables', l.usedPhonePayables],
@@ -1173,6 +1179,14 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
                     <span className="font-mono">{formatCurrency(g.amount, currency)}</span>
                   </div>
                 ))}
+                {balanceSheet.assets.vatCreditReceivable > 0 && (
+                  <div className="px-5 py-2.5 flex justify-between">
+                    <span className="font-semibold text-blue-800">Recoverable VAT Credit Receivable</span>
+                    <span className="font-mono font-bold text-blue-700">
+                      {formatCurrency(balanceSheet.assets.vatCreditReceivable, currency)}
+                    </span>
+                  </div>
+                )}
                 <div className="px-5 py-3 bg-emerald-50 flex justify-between font-black text-emerald-950 text-sm">
                   <span>TOTAL ASSETS</span>
                   <span className="font-mono">{formatCurrency(balanceSheet.assets.totalAssets, currency)}</span>

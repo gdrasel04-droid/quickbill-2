@@ -51,10 +51,10 @@ export const generateInvoicePdf = async (
     settings,
     logoImg,
     paymentQrImg,
-    themeOverride
+    themeOverride,
+    3
   );
 
-  const imgData = canvas.toDataURL('image/jpeg', 0.92);
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -67,28 +67,53 @@ export const generateInvoicePdf = async (
   const renderedHeight = (canvas.height * pageWidth) / canvas.width;
 
   if (renderedHeight <= pageHeight + 2) {
+    const imgData = canvas.toDataURL('image/png');
     pdf.addImage(
       imgData,
-      'JPEG',
+      'PNG',
       0,
       0,
       pageWidth,
       Math.min(pageHeight, renderedHeight),
       undefined,
-      'FAST'
+      'NONE'
     );
   } else {
-    let heightLeft = renderedHeight;
-    let positionY = 0;
+    const sliceHeightPx = Math.max(1, Math.floor((canvas.width * pageHeight) / pageWidth));
+    let srcY = 0;
+    let pageIndex = 0;
 
-    pdf.addImage(imgData, 'JPEG', 0, positionY, pageWidth, renderedHeight, undefined, 'FAST');
-    heightLeft -= pageHeight;
+    while (srcY < canvas.height) {
+      const currSlicePx = Math.min(sliceHeightPx, canvas.height - srcY);
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = canvas.width;
+      pageCanvas.height = currSlicePx;
+      const pCtx = pageCanvas.getContext('2d');
+      if (pCtx) {
+        pCtx.fillStyle = '#ffffff';
+        pCtx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        pCtx.drawImage(
+          canvas,
+          0,
+          srcY,
+          canvas.width,
+          currSlicePx,
+          0,
+          0,
+          canvas.width,
+          currSlicePx
+        );
+      }
 
-    while (heightLeft > 2) {
-      positionY -= pageHeight;
-      pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', 0, positionY, pageWidth, renderedHeight, undefined, 'FAST');
-      heightLeft -= pageHeight;
+      if (pageIndex > 0) {
+        pdf.addPage();
+      }
+      const sliceHeightMm = (currSlicePx * pageWidth) / canvas.width;
+      const pageImgData = pageCanvas.toDataURL('image/png');
+      pdf.addImage(pageImgData, 'PNG', 0, 0, pageWidth, sliceHeightMm, undefined, 'NONE');
+
+      srcY += currSlicePx;
+      pageIndex += 1;
     }
   }
 
