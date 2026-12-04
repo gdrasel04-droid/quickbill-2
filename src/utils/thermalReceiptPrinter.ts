@@ -627,12 +627,14 @@ export const buildThermalReceiptDocument = (
 
   const { date: formattedDate, time: formattedTime } = getSplitDateTime(invoice.date);
 
-  // Exact warranty & return policy from Shop Settings
+  // Exact warranty & return policy from Shop Settings (empty = omit completely from receipt)
+  const hasExplicitShopPolicy = settings.warrantyPolicy !== undefined;
   const rawTerms = (
-    (settings.warrantyPolicy && settings.warrantyPolicy.trim()) ||
-    (settings.defaultTerms && settings.defaultTerms.trim()) ||
-    (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
-    ''
+    hasExplicitShopPolicy
+      ? settings.warrantyPolicy || ''
+      : (settings.defaultTerms && settings.defaultTerms.trim()) ||
+        (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
+        ''
   ).trim();
 
   const customFooter = (

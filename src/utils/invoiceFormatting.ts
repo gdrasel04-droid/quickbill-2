@@ -572,10 +572,15 @@ export function computeA4InvoiceBreakdown(
   // Terms strictly from shop settings / invoice without duplicating or hardcoding fake brand names
   const warrantyPolicyText = (settings.warrantyPolicy || '').trim();
   const defaultTermsText = (settings.defaultTerms || '').trim();
+  const hasExplicitSetting = settings.warrantyPolicy !== undefined;
   const invTermsText = (overrides?.terms !== undefined ? overrides.terms : invoice.termsAndConditions || '').trim();
   const footerNoteText = (settings.invoiceFooterNote || '').trim();
 
-  const exchangeTerms = invTermsText || warrantyPolicyText || defaultTermsText;
+  const exchangeTerms = hasExplicitSetting
+    ? overrides?.terms !== undefined
+      ? overrides.terms.trim()
+      : warrantyPolicyText
+    : invTermsText || warrantyPolicyText || defaultTermsText;
   let invoiceTerms = '';
   if (defaultTermsText && defaultTermsText !== exchangeTerms) {
     invoiceTerms = defaultTermsText;

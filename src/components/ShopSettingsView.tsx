@@ -107,7 +107,7 @@ function buildSettingsFormState(settings: ShopSettings, language: Language): Sho
     tinNumber: settings.tinNumber ?? '',
     email: settings.email ?? '',
     currency: settings.currency || (resolvedCountry === 'BD' ? 'BDT' : 'BHD'),
-    defaultTerms: settings.defaultTerms ?? settings.warrantyPolicy ?? '',
+    defaultTerms: settings.warrantyPolicy ?? settings.defaultTerms ?? '',
     warrantyPolicy: settings.warrantyPolicy ?? settings.defaultTerms ?? '',
     logoUrl: settings.logoUrl || '/quick-bill-logo.png',
     logoSizePx: typeof settings.logoSizePx === 'number' ? settings.logoSizePx : 48,
@@ -4372,16 +4372,18 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Live Warranty Clause on Thermal */}
-                  <div
-                    className="py-1 text-[8.5px] leading-tight text-center space-y-0.5"
-                    style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
-                  >
-                    <p style={{ fontWeight: previewDarkness.subTextWeight }}>*** WARRANTY POLICY ***</p>
-                    <p className="whitespace-pre-line line-clamp-4">
-                      {formData.warrantyPolicy || 'Official shop warranty applies.'}
-                    </p>
-                  </div>
+                  {/* Live Warranty Clause on Thermal (shown only when policy text is non-empty) */}
+                  {(formData.warrantyPolicy ?? '').trim().length > 0 && (
+                    <div
+                      className="py-1 text-[8.5px] leading-tight text-center space-y-0.5"
+                      style={{ borderBottom: `${previewDarkness.dashedBorderPx}px dashed ${previewDarkness.textColorHex}` }}
+                    >
+                      <p style={{ fontWeight: previewDarkness.subTextWeight }}>*** WARRANTY POLICY ***</p>
+                      <p className="whitespace-pre-line line-clamp-4">
+                        {formData.warrantyPolicy?.trim()}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Footer Note */}
                   <div className="text-center pt-1 text-[8px] uppercase">

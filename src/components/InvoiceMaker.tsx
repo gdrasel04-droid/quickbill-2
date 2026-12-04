@@ -112,10 +112,11 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
   const [customerPhone, setCustomerPhone] = useState(invoice.customerPhone || '');
   const [customerName, setCustomerName] = useState(invoice.customerName || '');
   const [terms, setTerms] = useState(
-    (settings.warrantyPolicy && settings.warrantyPolicy.trim()) ||
-    (settings.defaultTerms && settings.defaultTerms.trim()) ||
-    (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
-    ''
+    settings.warrantyPolicy !== undefined
+      ? settings.warrantyPolicy.trim()
+      : (settings.defaultTerms && settings.defaultTerms.trim()) ||
+        (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
+        ''
   );
   const [attachedPhotoUrl, setAttachedPhotoUrl] = useState<string | null>(
     invoice.attachedPhotoUrl || null
@@ -274,10 +275,11 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
   const [editDiscount, setEditDiscount] = useState<number>(invoice.discount || 0);
   const [editPaidAmount, setEditPaidAmount] = useState<number>(invoice.paidAmount ?? invoice.total);
   const [editTerms, setEditTerms] = useState(
-    (settings.warrantyPolicy && settings.warrantyPolicy.trim()) ||
-    (settings.defaultTerms && settings.defaultTerms.trim()) ||
-    (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
-    ''
+    settings.warrantyPolicy !== undefined
+      ? settings.warrantyPolicy.trim()
+      : (settings.defaultTerms && settings.defaultTerms.trim()) ||
+        (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
+        ''
   );
   const [editNotes, setEditNotes] = useState(invoice.notes || '');
   const [editAgentId, setEditAgentId] = useState(invoice.agentId || '');
@@ -306,12 +308,12 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
   useEffect(() => {
     setCustomerPhone(invoice.customerPhone || '');
     setCustomerName(invoice.customerName || '');
-    const activeTerms = (
-      (settings.warrantyPolicy && settings.warrantyPolicy.trim()) ||
-      (settings.defaultTerms && settings.defaultTerms.trim()) ||
-      (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
-      ''
-    );
+    const activeTerms =
+      settings.warrantyPolicy !== undefined
+        ? settings.warrantyPolicy.trim()
+        : (settings.defaultTerms && settings.defaultTerms.trim()) ||
+          (invoice.termsAndConditions && invoice.termsAndConditions.trim()) ||
+          '';
     setTerms(activeTerms);
     setAttachedPhotoUrl(invoice.attachedPhotoUrl || null);
     setEditCustomerName(invoice.customerName || '');
@@ -1147,7 +1149,11 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
     setEditPaymentStatus(invoice.paymentStatus || 'Paid');
     setEditDiscount(invoice.discount || 0);
     setEditPaidAmount(invoice.paidAmount ?? invoice.total);
-    setEditTerms(invoice.termsAndConditions || settings.warrantyPolicy || settings.defaultTerms);
+    setEditTerms(
+      settings.warrantyPolicy !== undefined
+        ? settings.warrantyPolicy.trim()
+        : invoice.termsAndConditions || settings.defaultTerms || ''
+    );
     setEditNotes(invoice.notes || '');
     setEditAgentId(invoice.agentId || '');
     setEditItems(

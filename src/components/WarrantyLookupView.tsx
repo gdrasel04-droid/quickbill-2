@@ -758,10 +758,14 @@ export const WarrantyLookupView: React.FC<WarrantyLookupViewProps> = ({
             </tbody>
           </table>
 
-          <div class="terms">
-            <strong>Warranty Policy &amp; Conditions:</strong><br/>
-            ${escapeHtmlSafe(settings.warrantyPolicy || 'Warranty covers manufacturer defects. Physical damage, water ingress, and unauthorized repairs void coverage.')}
-          </div>
+          ${
+            (settings.warrantyPolicy || '').trim()
+              ? `<div class="terms">
+                  <strong>Warranty Policy &amp; Conditions:</strong><br/>
+                  ${escapeHtmlSafe(settings.warrantyPolicy!.trim())}
+                </div>`
+              : ''
+          }
 
           <div class="footer">
             <div class="sig">Customer Signature</div>

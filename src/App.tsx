@@ -4004,6 +4004,7 @@ export default function App() {
       updatedAt: nowIso,
     };
 
+    const prevSettings = settingsRef.current;
     lastLocalSettingsSaveRef.current = { shopId: activeShopId, ts: Date.now() };
     settingsRef.current = finalSettings;
 
@@ -4014,32 +4015,59 @@ export default function App() {
     setSettings(finalSettings);
     saveStoredSettings(finalSettings);
 
-    // Keep ShopTenant directory synced with the shop's own saved profile details
+    const brandingChanged =
+      (prevSettings.shopName || '') !== (finalSettings.shopName || '') ||
+      (prevSettings.logoUrl || '') !== (finalSettings.logoUrl || '');
+
+    // Keep ShopTenant directory synced only when tenant-level profile fields changed
     const currentShopTenant = shops.find((s) => s.id === activeShopId);
     let updatedTenantForSync: ShopTenant | null = null;
     if (currentShopTenant) {
-      updatedTenantForSync = {
-        ...currentShopTenant,
-        shopName: finalSettings.shopName || currentShopTenant.shopName,
-        phone: finalSettings.phone ?? currentShopTenant.phone,
-        address: finalSettings.address ?? currentShopTenant.address,
-        country: finalSettings.country ?? currentShopTenant.country,
-        crNumber: finalSettings.crNumber ?? currentShopTenant.crNumber,
-        tinNumber: finalSettings.tinNumber ?? currentShopTenant.tinNumber,
-        vatAccountNumber: finalSettings.vatAccountNumber ?? currentShopTenant.vatAccountNumber,
-        currency: finalSettings.currency || currentShopTenant.currency,
-        updatedAt: nowIso,
-      };
-      setShops((prev) => {
-        const nextShops = prev.map((s) => (s.id === activeShopId ? updatedTenantForSync! : s));
-        saveStoredShopTenants(nextShops);
-        return nextShops;
-      });
+      const nextShopName = finalSettings.shopName || currentShopTenant.shopName;
+      const nextPhone = finalSettings.phone ?? currentShopTenant.phone;
+      const nextAddress = finalSettings.address ?? currentShopTenant.address;
+      const nextCountry = finalSettings.country ?? currentShopTenant.country;
+      const nextCr = finalSettings.crNumber ?? currentShopTenant.crNumber;
+      const nextTin = finalSettings.tinNumber ?? currentShopTenant.tinNumber;
+      const nextVatAcc = finalSettings.vatAccountNumber ?? currentShopTenant.vatAccountNumber;
+      const nextCurr = finalSettings.currency || currentShopTenant.currency;
+
+      const tenantChanged =
+        nextShopName !== currentShopTenant.shopName ||
+        nextPhone !== currentShopTenant.phone ||
+        nextAddress !== currentShopTenant.address ||
+        nextCountry !== currentShopTenant.country ||
+        nextCr !== currentShopTenant.crNumber ||
+        nextTin !== currentShopTenant.tinNumber ||
+        nextVatAcc !== currentShopTenant.vatAccountNumber ||
+        nextCurr !== currentShopTenant.currency;
+
+      if (tenantChanged) {
+        updatedTenantForSync = {
+          ...currentShopTenant,
+          shopName: nextShopName,
+          phone: nextPhone,
+          address: nextAddress,
+          country: nextCountry,
+          crNumber: nextCr,
+          tinNumber: nextTin,
+          vatAccountNumber: nextVatAcc,
+          currency: nextCurr,
+          updatedAt: nowIso,
+        };
+        setShops((prev) => {
+          const nextShops = prev.map((s) => (s.id === activeShopId ? updatedTenantForSync! : s));
+          saveStoredShopTenants(nextShops);
+          return nextShops;
+        });
+      }
     }
 
     try {
       await syncSaveSettings(finalSettings);
-      await syncPublicShopBranding(activeShopId, finalSettings.shopName, finalSettings.logoUrl);
+      if (brandingChanged) {
+        await syncPublicShopBranding(activeShopId, finalSettings.shopName, finalSettings.logoUrl);
+      }
       if (updatedTenantForSync) {
         await syncSaveShopTenant(updatedTenantForSync);
       }
@@ -4647,7 +4675,7 @@ export default function App() {
         ...(settlement.settledBankAccountId ? { settledBankAccountId: settlement.settledBankAccountId } : {}),
         ...(settlement.settledBankName ? { settledBankName: settlement.settledBankName } : {}),
         notes: settlement.notes || `Repair & Service (${repair.deviceModel} · ${repair.id})`,
-        termsAndConditions: settings.defaultTerms,
+        termsAndConditions: (settings.warrantyPolicy ?? settings.defaultTerms ?? '').trim(),
       };
 
       const updatedRepair: RepairJob = {

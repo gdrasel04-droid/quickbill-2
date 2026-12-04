@@ -8,14 +8,8 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   crNumber: '94103-1',
   email: 'quicklinephone@gmail.com',
   currency: 'BHD',
-  defaultTerms: `1. 7 Days Replacement guarantee for official manufacturing defects.
-2. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
-3. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
-For warranty support & inquiries, call: 34392298`,
-  warrantyPolicy: `1. 7 Days Replacement guarantee for official manufacturing defects.
-2. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
-3. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
-For warranty support & inquiries, call: 34392298`,
+  defaultTerms: '',
+  warrantyPolicy: '',
   logoUrl: '/quick-bill-logo.png',
   invoiceFooterNote: 'THANK YOU FOR YOUR BUSINESS • QUICK LINE PHONE ACCESSORIES',
   whatsAppTargetApp: 'web',
