@@ -1089,9 +1089,9 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({
       const entered = await rsPrompt({
         title: isBn ? 'WhatsApp নম্বর' : 'WhatsApp Number',
         message: isBn
-          ? 'গ্রাহকের WhatsApp মোবাইল নম্বর লিখুন (যেমন: 33782356):'
-          : 'Enter Customer WhatsApp Mobile Number (e.g. 33782356):',
-        placeholder: '33782356',
+          ? 'গ্রাহকের WhatsApp মোবাইল নম্বর লিখুন (যেমন: 34392298):'
+          : 'Enter Customer WhatsApp Mobile Number (e.g. 34392298):',
+        placeholder: '34392298',
       });
       if (entered && entered.trim()) {
         phoneToUse = entered.trim();

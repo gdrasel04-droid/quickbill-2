@@ -280,10 +280,11 @@ import {
   syncDeleteCashClosing,
   purgeLegacyMockData,
   syncFullRestore,
+  cleanupObsoleteOutboxMutations,
+  pushMissingLocalRecordsToCloud,
 } from './utils/firebase';
 import {
   DEFAULT_MAIN_SHOP_ID,
-  LEGACY_SHOP1_EMAIL,
   MAX_SHOPS,
   PRIMARY_SHOP1_EMAIL,
   SUPER_ADMIN_EMAIL,
@@ -389,6 +390,7 @@ import {
   WhatsAppBannerEvent,
 } from './utils/whatsappToastBus';
 import { ensureWhatsAppAutoConnected } from './utils/whatsappBackendClient';
+import { installGlobalClickRipple } from './utils/clickRipple';
 import { useAppVersionCheck } from './hooks/useAppVersionCheck';
 import { Database, ShieldCheck, Lock, Store, UserCog, CheckCircle2, AlertCircle, X, RefreshCw, Download } from 'lucide-react';
 
@@ -444,6 +446,8 @@ export default function App() {
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
   const [licenseTick, setLicenseTick] = useState<number>(() => Date.now());
   const [waGlobalBanner, setWaGlobalBanner] = useState<WhatsAppBannerEvent | null>(null);
+
+  useEffect(() => installGlobalClickRipple(), []);
 
   useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1348,6 +1352,7 @@ export default function App() {
 
     const shopSnapshotId = activeShopIdRef.current;
     const allowedFlushId = authSession?.roleType === 'super_admin' ? null : shopSnapshotId;
+    await cleanupObsoleteOutboxMutations();
     const pulled = await pullShopSnapshotOnce(shopSnapshotId, allowedFlushId);
     if (!pulled || activeShopIdRef.current !== shopSnapshotId) return;
 
@@ -1699,6 +1704,57 @@ export default function App() {
     setLastSyncTime(new Date());
   };
 
+  const handlePushMissingLocalToCloud = async (): Promise<{
+    pushedTotal: number;
+    pushedInvoices: number;
+    pushedOther: number;
+  }> => {
+    const shopSnapshotId = activeShopIdRef.current;
+    if (!isBrowserOnline()) {
+      void rsAlert(
+        language === 'bn'
+          ? 'ক্লাউডে পাঠাতে ইন্টারনেট সংযোগ প্রয়োজন।'
+          : 'Internet connection is required to push local records to Cloud.',
+        language === 'bn' ? 'অফলাইন' : 'Offline'
+      );
+      return { pushedTotal: 0, pushedInvoices: 0, pushedOther: 0 };
+    }
+    const res = await pushMissingLocalRecordsToCloud({
+      targetShopId: shopSnapshotId,
+      scanOrphanedShopCaches: shopSnapshotId === DEFAULT_MAIN_SHOP_ID,
+      localDatasets: {
+        inventory,
+        invoices,
+        expenses,
+        balanceTransfers,
+        repairs,
+        customerDues,
+        purchases,
+        usedPhones,
+        consignments,
+        customers,
+        parties,
+        customerAdvances,
+        ownerHandoverPurchases,
+        ownerHandovers,
+        cashBankEntries,
+        bankAccounts,
+        fieldAgents,
+        agentHandovers,
+        cashClosings,
+        godowns,
+        stockTransfers,
+        pdcCheques,
+        saleOrders,
+        creditDebitNotes,
+        partyPayments,
+      },
+    });
+    await cleanupObsoleteOutboxMutations();
+    await handleManualSyncNow();
+    return res;
+  };
+
   // Global Subscriptions: 10-Shop Registry & Multi-Role App Users
   // Always active while logged out (Login screen) or for Super Admin / Live mode; paused only for logged-in Economy shops.
   useEffect(() => {
@@ -1788,53 +1844,7 @@ export default function App() {
     };
   }, [publicVerifyData, publicVerifyShopId, isOnline]);
 
-  // Migrate any legacy gdrasel04@gmail.com reference on Shop 1 (bulbul_main) -> bulbulphones@gmail.com
-  const shop1EmailMigratedRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const shop1 = shops.find((s) => s.id === DEFAULT_MAIN_SHOP_ID);
-    if (
-      shop1 &&
-      (shop1.ownerEmail || '').trim().toLowerCase() === LEGACY_SHOP1_EMAIL &&
-      !shop1EmailMigratedRef.current.has(`shop:${shop1.id}`)
-    ) {
-      shop1EmailMigratedRef.current.add(`shop:${shop1.id}`);
-      const updatedShop1: ShopTenant = {
-        ...shop1,
-        ownerEmail: PRIMARY_SHOP1_EMAIL,
-        updatedAt: new Date().toISOString(),
-      };
-      setShops((prev) => {
-        const next = prev.map((s) => (s.id === DEFAULT_MAIN_SHOP_ID ? updatedShop1 : s));
-        saveStoredShopTenants(next);
-        return next;
-      });
-      void syncSaveShopTenant(updatedShop1).catch(() => {});
-    }
-
-    const legacyUsers = appUsers.filter(
-      (u) =>
-        u.shopId === DEFAULT_MAIN_SHOP_ID &&
-        (u.email || '').trim().toLowerCase() === LEGACY_SHOP1_EMAIL &&
-        !shop1EmailMigratedRef.current.has(`user:${u.id}`)
-    );
-    if (legacyUsers.length > 0) {
-      legacyUsers.forEach((u) => shop1EmailMigratedRef.current.add(`user:${u.id}`));
-      const nowIso = new Date().toISOString();
-      setAppUsers((prev) => {
-        const next = prev.map((u) =>
-          u.shopId === DEFAULT_MAIN_SHOP_ID &&
-          (u.email || '').trim().toLowerCase() === LEGACY_SHOP1_EMAIL
-            ? { ...u, email: PRIMARY_SHOP1_EMAIL, updatedAt: nowIso }
-            : u
-        );
-        saveStoredAppUsers(next);
-        return next;
-      });
-      legacyUsers.forEach((u) => {
-        void syncSaveAppUser({ ...u, email: PRIMARY_SHOP1_EMAIL, updatedAt: nowIso }).catch(() => {});
-      });
-    }
-  }, [shops, appUsers]);
+  // Legacy Shop 1 email auto-override removed so Primary S1 identity cannot be overwritten.
 
   // Periodic 60-second clock tick for live shop license expiry checks
   useEffect(() => {
@@ -7086,7 +7096,9 @@ export default function App() {
     const wasEconomyMode = getCloudSyncMode() === 'economy';
     try {
       await resumeFirestoreNetwork();
-      const pulled = await pullShopSnapshotOnce(sourceShopId, null);
+      const pulled = await pullShopSnapshotOnce(sourceShopId, null, {
+        ignoreDeletedTombstones: true,
+      });
       if (!pulled) {
         void rsAlert(
           language === 'bn'
@@ -7132,6 +7144,10 @@ export default function App() {
         ? { ...pulled.balancePools, updatedAt: nowIso }
         : { ...DEFAULT_BALANCE_POOLS, updatedAt: nowIso };
 
+      // Clear old Primary S1 deleted tombstones FIRST so migrated records are never hidden on PC
+      setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID, false);
+      clearDeletedIds();
+
       await syncFullRestore(
         {
           inventory: pulled.inventory,
@@ -7164,6 +7180,11 @@ export default function App() {
         },
         { targetShopId: DEFAULT_MAIN_SHOP_ID, isShopMigration: true }
       );
+
+      // Switch active pointers to DEFAULT_MAIN_SHOP_ID BEFORE tenant/user/cleanup writes
+      activeShopIdRef.current = DEFAULT_MAIN_SHOP_ID;
+      setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID);
+      setActiveFirebaseShopId(DEFAULT_MAIN_SHOP_ID);
 
       const promotedMainShop: ShopTenant = {
         ...sourceShop,
@@ -7213,19 +7234,20 @@ export default function App() {
       setAppUsers(nextUsers);
       saveStoredAppUsers(nextUsers);
 
-      await Promise.all([
-        ...oldMainUsers.map((u) => syncDeleteAppUser(u.id)),
-        ...migratedUsers.map((u) => syncSaveAppUser(u)),
-      ]);
+      // Paced sequential user updates avoid triggering Firestore resource-exhausted after bulk restore
+      for (const u of oldMainUsers) {
+        await syncDeleteAppUser(u.id);
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      for (const u of migratedUsers) {
+        await syncSaveAppUser(u);
+        await new Promise((r) => setTimeout(r, 80));
+      }
 
       await syncDeleteShopTenant(sourceShopId);
       await syncPurgeDeletedShopCollections(sourceShopId);
       purgeShopLocalAndIndexedDbData(sourceShopId);
-
-      activeShopIdRef.current = DEFAULT_MAIN_SHOP_ID;
-      setActiveStorageShopId(DEFAULT_MAIN_SHOP_ID);
-      setActiveFirebaseShopId(DEFAULT_MAIN_SHOP_ID);
-      clearDeletedIds();
+      await cleanupObsoleteOutboxMutations();
 
       saveStoredInventory(pulled.inventory);
       saveStoredInvoices(pulled.invoices);
@@ -7265,6 +7287,7 @@ export default function App() {
       }
 
       reloadShopStateFromStorage(DEFAULT_MAIN_SHOP_ID);
+      setOfflineSnapshot(getOfflineSnapshot(DEFAULT_MAIN_SHOP_ID));
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
       return true;
@@ -7874,6 +7897,7 @@ export default function App() {
           syncMode={syncMode}
           onChangeSyncMode={handleChangeSyncMode}
           onManualSyncNow={handleManualSyncNow}
+          onPushMissingLocalToCloud={handlePushMissingLocalToCloud}
           language={language}
           onToggleLanguage={handleToggleLanguage}
           onSetLanguage={handleSetLanguage}
@@ -8008,6 +8032,7 @@ export default function App() {
               );
             })()}
 
+          <div key={`view-${activeShopId}-${currentTab}`} className="qb-view-enter">
           {currentTab === 'superadmin' && authSession.roleType === 'super_admin' && (
             <SuperAdminShopsView
               session={authSession}
@@ -8601,6 +8626,7 @@ export default function App() {
               isSuperAdmin={authSession.roleType === 'super_admin'}
             />
           )}
+          </div>
         </main>
 
         {/* Persistent Footer with Official Shop Branding and Real-Time Cloud Sync */}

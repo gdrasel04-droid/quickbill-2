@@ -650,8 +650,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="bg-gradient-to-r from-blue-950 via-slate-900 to-blue-950 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-blue-900/60 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <img
-            src={settings.logoUrl || '/logo.jpg'}
-            alt="Bulbul Phones & Electronics Official Logo"
+            src={settings.logoUrl || '/quick-bill-logo.png'}
+            alt={`${settings.shopName || 'Shop'} Official Logo`}
             className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-amber-400 shadow-lg bg-white shrink-0"
             referrerPolicy="no-referrer"
           />
@@ -661,7 +661,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {settings.shopName}
               </h1>
               <span className="text-[10px] bg-amber-400/20 text-amber-300 font-extrabold px-2 py-0.5 rounded-full border border-amber-400/30">
-                CR: {settings.crNumber || '40977-09'}
+                CR: {settings.crNumber || '94103-1'}
               </span>
             </div>
             <p className="text-xs text-blue-200 mt-1 max-w-2xl leading-relaxed">

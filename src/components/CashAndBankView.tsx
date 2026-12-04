@@ -675,7 +675,7 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    doc.text(clean(`${settings.shopName || 'BULBUL PHONES'} - PDC CHEQUE REGISTER`), 14, 11);
+    doc.text(clean(`${settings.shopName || 'Quick Line Phone Accessories'} - PDC CHEQUE REGISTER`), 14, 11);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
     doc.text(
@@ -710,7 +710,7 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
     exportWorkbookToExcel(`PDC-Cheque-Register-${todayIso}`, [
       {
         name: 'PDC Cheques',
-        title: `${settings.shopName || 'BULBUL PHONES'} - Post-Dated Cheque (PDC) Register`,
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Post-Dated Cheque (PDC) Register`,
         subtitle: `Pending Received: ${formatCurrency(summary.pdcPendingReceivedTotal, currency)} | Pending Issued: ${formatCurrency(summary.pdcPendingIssuedTotal, currency)}`,
         headers: [
           'ID',
@@ -1090,7 +1090,7 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(14);
-      doc.text(clean(settings.shopName || 'BULBUL PHONES AND ELECTRONICS'), 42, 14);
+      doc.text(clean(settings.shopName || 'QUICK LINE PHONE ACCESSORIES'), 42, 14);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
@@ -1237,7 +1237,7 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
         doc.setFontSize(8);
         doc.setTextColor(100, 116, 139);
         doc.text(
-          clean(`${settings.shopName || 'BULBUL PHONES'} - Cash & Bank Statement (Page ${i}/${pageCount})`),
+          clean(`${settings.shopName || 'Quick Line Phone Accessories'} - Cash & Bank Statement (Page ${i}/${pageCount})`),
           pageW / 2,
           pageH - 8,
           { align: 'center' }
@@ -3364,7 +3364,7 @@ export const CashAndBankView: React.FC<CashAndBankViewProps> = ({
                     type="text"
                     value={bankForm.accountName}
                     onChange={(e) => setBankForm((prev) => ({ ...prev, accountName: e.target.value }))}
-                    placeholder="e.g. Bulbul Phones Main"
+                    placeholder="e.g. Quick Line Main"
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>

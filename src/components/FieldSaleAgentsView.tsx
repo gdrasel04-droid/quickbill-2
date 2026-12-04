@@ -750,7 +750,7 @@ export const FieldSaleAgentsView: React.FC<FieldSaleAgentsViewProps> = ({
         }
       }
 
-      const shopTitle = clean(settings.shopName || 'BULBUL PHONES & ELECTRONICS').toUpperCase();
+      const shopTitle = clean(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase();
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13.5);
@@ -1321,7 +1321,7 @@ export const FieldSaleAgentsView: React.FC<FieldSaleAgentsViewProps> = ({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13.5);
-      doc.text(clean(settings.shopName || 'BULBUL PHONES & ELECTRONICS').toUpperCase().slice(0, 44), infoX, 12.5);
+      doc.text(clean(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase().slice(0, 44), infoX, 12.5);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.2);
@@ -1544,7 +1544,7 @@ export const FieldSaleAgentsView: React.FC<FieldSaleAgentsViewProps> = ({
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
-      doc.text(clean(settings.shopName || 'BULBUL PHONES & ELECTRONICS').toUpperCase(), margin, 12);
+      doc.text(clean(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase(), margin, 12);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(203, 213, 225);

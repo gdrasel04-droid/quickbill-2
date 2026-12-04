@@ -226,4 +226,265 @@ body {
     background: #ffffff !important;
     color: #000000 !important;
   }
+
+  .qb-click-ripple-layer,
+  .qb-click-ripple-clip {
+    display: none !important;
+  }
+
+  .qb-view-enter,
+  .qb-view-enter *,
+  .animate-in {
+    animation: none !important;
+    transition: none !important;
+  }
 }
+
+/* ========================================================================= */
+/* INTERACTIVE CLICK RIPPLE, TEXT REVEAL & SMOOTH UI MOTION SYSTEM           */
+/* ========================================================================= */
+.qb-click-ripple-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
+}
+
+.qb-click-ripple-clip {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.qb-click-ripple-wave {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  transform: scale(0);
+  will-change: transform, opacity;
+  animation: qbRippleExpand 430ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.qb-click-ripple-wave-light {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(191, 219, 254, 0.24) 52%, rgba(255, 255, 255, 0) 76%);
+}
+
+.qb-click-ripple-wave-dark {
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.22) 0%, rgba(59, 130, 246, 0.12) 55%, rgba(37, 99, 235, 0) 78%);
+}
+
+.qb-click-ring {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: qbCursorHalo 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.qb-click-ring-light {
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+}
+
+.qb-click-ring-dark {
+  border: 1.5px solid rgba(37, 99, 235, 0.42);
+}
+
+@keyframes qbRippleExpand {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes qbCursorHalo {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+/* Native support for Tailwind-style animate-in utilities used across modals/drawers/menus */
+@keyframes qbEnterComposite {
+  from {
+    opacity: var(--qb-enter-opacity, 1);
+    transform: translate3d(var(--qb-enter-x, 0), var(--qb-enter-y, 0), 0)
+      scale(var(--qb-enter-scale, 1));
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-in {
+  --qb-enter-opacity: 1;
+  --qb-enter-scale: 1;
+  --qb-enter-x: 0px;
+  --qb-enter-y: 0px;
+  --qb-enter-duration: 180ms;
+  animation: qbEnterComposite var(--qb-enter-duration) cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.fade-in {
+  --qb-enter-opacity: 0;
+}
+
+.zoom-in-95 {
+  --qb-enter-scale: 0.96;
+}
+
+.slide-in-from-top-1 {
+  --qb-enter-y: -6px;
+}
+
+.slide-in-from-bottom-2 {
+  --qb-enter-y: 10px;
+}
+
+.slide-in-from-left {
+  --qb-enter-x: -100%;
+}
+
+.animate-in.duration-150 {
+  --qb-enter-duration: 150ms;
+}
+
+.animate-in.duration-200 {
+  --qb-enter-duration: 200ms;
+}
+
+.animate-in.duration-300 {
+  --qb-enter-duration: 240ms;
+}
+
+/* Signature Tab/View Switch & Staggered Text/Card Reveal */
+@keyframes qbViewGlide {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes qbTextSlideReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(-6px, 4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes qbSubmenuFadeItem {
+  0% {
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes qbActiveBarReveal {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.25);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+.qb-view-enter {
+  animation: qbViewGlide 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* Subtle progressive cascade for top sections inside newly opened view (never touches fixed modals) */
+.qb-view-enter > div > :not(.fixed):nth-child(1) {
+  animation: qbViewGlide 210ms cubic-bezier(0.16, 1, 0.3, 1) 0ms backwards;
+}
+.qb-view-enter > div > :not(.fixed):nth-child(2) {
+  animation: qbViewGlide 220ms cubic-bezier(0.16, 1, 0.3, 1) 30ms backwards;
+}
+.qb-view-enter > div > :not(.fixed):nth-child(3) {
+  animation: qbViewGlide 230ms cubic-bezier(0.16, 1, 0.3, 1) 60ms backwards;
+}
+.qb-view-enter > div > :not(.fixed):nth-child(4) {
+  animation: qbViewGlide 240ms cubic-bezier(0.16, 1, 0.3, 1) 90ms backwards;
+}
+.qb-view-enter > div > :not(.fixed):nth-child(5) {
+  animation: qbViewGlide 240ms cubic-bezier(0.16, 1, 0.3, 1) 115ms backwards;
+}
+
+/* Crisp heading text glide when entering a view */
+.qb-view-enter h1,
+.qb-view-enter h2 {
+  animation: qbTextSlideReveal 230ms cubic-bezier(0.16, 1, 0.3, 1) 25ms backwards;
+}
+
+/* Sidebar accordion panel & staggered item links */
+.qb-submenu-panel {
+  animation: qbViewGlide 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.qb-submenu-item {
+  animation: qbSubmenuFadeItem 200ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--stagger-i, 0) * 24ms) backwards;
+}
+
+.qb-active-pill {
+  animation: qbActiveBarReveal 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* Tactile button click press feedback across UI controls */
+@media (hover: hover) {
+  button:not(:disabled):not(.no-press):active,
+  [role="button"]:not([aria-disabled="true"]):not(.no-press):active {
+    transform: scale(0.975);
+  }
+}
+
+/* Clean Accessibility Respect: Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .qb-click-ripple-layer,
+  .qb-click-ripple-clip {
+    display: none !important;
+  }
+
+  .animate-in,
+  .qb-view-enter,
+  .qb-view-enter > div > :nth-child(n),
+  .qb-view-enter h1,
+  .qb-view-enter h2,
+  .qb-submenu-panel,
+  .qb-submenu-item,
+  .qb-active-pill {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  button:active,
+  [role="button"]:active {
+    transform: none !important;
+  }
+}
+

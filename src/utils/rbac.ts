@@ -14,8 +14,7 @@ export const MAX_SHOPS = 10;
 export const DEFAULT_MAIN_SHOP_ID = 'bulbul_main';
 export const SUPER_ADMIN_ID = 'super-admin-root';
 export const SUPER_ADMIN_EMAIL = 'quickbill202@gmail.com';
-export const PRIMARY_SHOP1_EMAIL = 'bulbulphones@gmail.com';
-export const LEGACY_SHOP1_EMAIL = 'gdrasel04@gmail.com';
+export const PRIMARY_SHOP1_EMAIL = 'quicklinephone@gmail.com';
 const LEGACY_MASTER_PASSWORD = 'RRL987654...';
 
 // Precomputed salted SHA-256 verification parameters for Super Admin
@@ -367,15 +366,6 @@ export function verifySuperAdminCredentials(email: string, password: string): bo
 }
 
 export function normalizeShop1TenantEmail(tenant: ShopTenant): ShopTenant {
-  if (
-    tenant.id === DEFAULT_MAIN_SHOP_ID &&
-    (tenant.ownerEmail || '').trim().toLowerCase() === LEGACY_SHOP1_EMAIL
-  ) {
-    return {
-      ...tenant,
-      ownerEmail: PRIMARY_SHOP1_EMAIL,
-    };
-  }
   return tenant;
 }
 
@@ -391,7 +381,7 @@ export function getDefaultMainShopTenant(settings?: Partial<ShopSettings>): Shop
     slotNumber: 1,
     shopName: settings?.shopName || DEFAULT_SHOP_SETTINGS.shopName,
     country,
-    ownerName: 'Primary Shop Owner',
+    ownerName: 'Mohammad',
     ownerEmail: PRIMARY_SHOP1_EMAIL,
     phone: settings?.phone || DEFAULT_SHOP_SETTINGS.phone,
     address: settings?.address || DEFAULT_SHOP_SETTINGS.address,
@@ -524,6 +514,7 @@ export function buildDefaultShopSettingsForTenant(tenant: ShopTenant): ShopSetti
     thermalLogoMonochrome: true,
     thermalLogoInvert: false,
     thermalQrDarkness: 165,
+    thermalExtraEndLines: 0,
     a4PrintColorMode: 'color',
     a4InvoiceTheme: 'classic',
     desktopThermalLeftMarginMm: 11,

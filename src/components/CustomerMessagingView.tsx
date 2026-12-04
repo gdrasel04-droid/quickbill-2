@@ -748,7 +748,7 @@ export const CustomerMessagingView: React.FC<CustomerMessagingViewProps> = ({
                   type="tel"
                   value={targetPhoneInput}
                   onChange={(e) => setTargetPhoneInput(e.target.value)}
-                  placeholder={isBn ? 'যেমন: 33782356 বা +8801...' : 'e.g. 33782356 or +8801...'}
+                  placeholder={isBn ? 'যেমন: 34392298 বা +8801...' : 'e.g. 34392298 or +8801...'}
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold focus:ring-2 focus:ring-teal-500 focus:outline-none"
                 />
               </div>

@@ -601,7 +601,7 @@ export const OwnerHandoverView: React.FC<OwnerHandoverViewProps> = ({
       }
 
       // Shop Identity Details (Left/Center)
-      const shopTitle = sanitizePdfText(settings.shopName || 'BULBUL PHONES & ELECTRONICS').toUpperCase() || 'BULBUL PHONES & ELECTRONICS';
+      const shopTitle = sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase() || 'QUICK LINE PHONE ACCESSORIES';
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13.5);
@@ -1036,7 +1036,7 @@ export const OwnerHandoverView: React.FC<OwnerHandoverViewProps> = ({
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.5);
         doc.setTextColor(100, 116, 139);
-        const footerShop = sanitizePdfText(settings.shopName || 'BULBUL PHONES') || 'BULBUL PHONES';
+        const footerShop = sanitizePdfText(settings.shopName || 'Quick Line Phone Accessories') || 'Quick Line Phone Accessories';
         const footerPhone = sanitizePdfText(settings.phone);
         doc.text(
           [footerShop, footerPhone, 'Owner Handover Statement'].filter(Boolean).join('  |  '),
@@ -1105,7 +1105,7 @@ export const OwnerHandoverView: React.FC<OwnerHandoverViewProps> = ({
       sheets: [
         {
           name: 'Handover Summary',
-          title: `${settings.shopName || 'BULBUL PHONES'} - Owner Handover Settlement`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Owner Handover Settlement`,
           subtitle: `Period: ${data.fromDate} to ${data.toDate} | Owner: ${data.ownerName || 'Shop Owner'}`,
           headers: ['Metric', `Amount / Value (${cur})`],
           rows: [

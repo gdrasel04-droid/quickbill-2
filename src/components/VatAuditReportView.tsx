@@ -116,8 +116,8 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
   const decimals = getCurrencyDecimals(currencySymbol);
   const isVatEnabled = Boolean(settings.enableVat);
   const defaultRate = typeof settings.defaultVatRate === 'number' ? settings.defaultVatRate : countryLabels.defaultVatRate;
-  const vatTrn = settings.vatAccountNumber || (isBD ? 'Not Set' : '200004097700002');
-  const crNo = settings.crNumber || (isBD ? 'Not Set' : '40977-09');
+  const vatTrn = settings.vatAccountNumber || 'Not Set';
+  const crNo = settings.crNumber || (isBD ? 'Not Set' : '94103-1');
 
   // Filters State
   const [periodFilter, setPeriodFilter] = useState<VatPeriodFilter>('this_month');
@@ -815,7 +815,7 @@ export const VatAuditReportView: React.FC<VatAuditReportViewProps> = ({
       doc.rect(0, 0, pageWidth, 2.5, 'F');
 
       // Shop Name & Title
-      const cleanShopName = sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS') || 'BULBUL PHONES AND ELECTRONICS';
+      const cleanShopName = sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES') || 'QUICK LINE PHONE ACCESSORIES';
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(255, 255, 255);

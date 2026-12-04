@@ -218,9 +218,38 @@ export function getLastCloudSyncForShop(shopId?: string): string | null {
   return _lastSyncedIso;
 }
 
+export function isOutboxEntryForShop(
+  entry: OfflineSyncMutation,
+  shopId?: string | null
+): boolean {
+  const target = (shopId || '').trim();
+  if (!target) return true;
+  if (entry.shopId !== '__global__') {
+    return entry.shopId === target;
+  }
+  if (entry.ownerShopId && entry.ownerShopId !== target) {
+    return false;
+  }
+  if (entry.collection === 'shopTenants') {
+    return entry.docId === target;
+  }
+  if (entry.collection === 'appUsers') {
+    return !entry.payload?.shopId || entry.payload.shopId === target;
+  }
+  return true;
+}
+
+export function getOutboxForShop(shopId?: string | null): OfflineSyncMutation[] {
+  const target = (shopId || '').trim();
+  const entries = Array.from(_outboxCache.values());
+  const filtered = target ? entries.filter((e) => isOutboxEntryForShop(e, target)) : entries;
+  return filtered.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+}
+
 export function getOfflineSnapshot(shopId?: string): OfflineSyncSnapshot {
+  const scopedCount = shopId ? getOutboxForShop(shopId).length : _outboxCache.size;
   return {
-    pendingCount: _outboxCache.size,
+    pendingCount: scopedCount,
     isFlushing: _isFlushingOutbox,
     syncMode: getCloudSyncMode(),
     lastSyncedAt: shopId ? getLastCloudSyncForShop(shopId) : _lastSyncedIso,
@@ -378,17 +407,69 @@ export async function idbDeleteDataset(key: string): Promise<void> {
   }
 }
 
+const matchesShopNamespace = (entry: Partial<OfflineSyncMutation> | null | undefined, cleanId: string): boolean => {
+  if (!entry) return false;
+  if (entry.shopId === cleanId || entry.ownerShopId === cleanId) return true;
+  if (entry.shopId === '__global__' && entry.collection === 'shopTenants' && entry.docId === cleanId) {
+    return true;
+  }
+  if (entry.collection === 'appUsers' && entry.payload?.shopId === cleanId) {
+    return true;
+  }
+  return false;
+};
+
+export async function purgeOutboxEntriesMatching(
+  predicate: (entry: OfflineSyncMutation) => boolean
+): Promise<number> {
+  const doomedOpKeys: string[] = [];
+  _outboxCache.forEach((entry, opKey) => {
+    if (predicate(entry)) {
+      _outboxCache.delete(opKey);
+      doomedOpKeys.push(opKey);
+    }
+  });
+  if (doomedOpKeys.length > 0) {
+    persistOutboxFallback();
+    notifyListeners();
+  }
+  try {
+    const db = await openOfflineDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_OUTBOX, 'readwrite');
+        const outboxStore = tx.objectStore(STORE_OUTBOX);
+        const req = outboxStore.getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          for (const row of rows) {
+            if (row && (doomedOpKeys.includes(row.opKey) || predicate(row))) {
+              outboxStore.delete(row.opKey);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      });
+    }
+  } catch {
+    // non-fatal
+  }
+  return doomedOpKeys.length;
+}
+
 export async function idbPurgeShopNamespace(shopId: string): Promise<void> {
   const cleanId = (shopId || '').trim();
   if (!cleanId || cleanId === 'bulbul_main') return; // Never purge primary Shop 1
 
   const prefix = `shop_${cleanId}__`;
 
-  // Remove queued outbox entries belonging to this deleted shop
+  // Remove queued outbox entries belonging to this deleted shop (including __global__ ownerShopId / tenant / user refs)
   let outboxRemoved = false;
   const doomedOpKeys: string[] = [];
   _outboxCache.forEach((entry, opKey) => {
-    if (entry.shopId === cleanId) {
+    if (matchesShopNamespace(entry, cleanId)) {
       _outboxCache.delete(opKey);
       doomedOpKeys.push(opKey);
       outboxRemoved = true;
@@ -422,7 +503,7 @@ export async function idbPurgeShopNamespace(shopId: string): Promise<void> {
       obReq.onsuccess = () => {
         const rows = Array.isArray(obReq.result) ? obReq.result : [];
         for (const row of rows) {
-          if (row && (row.shopId === cleanId || doomedOpKeys.includes(row.opKey))) {
+          if (row && (matchesShopNamespace(row, cleanId) || doomedOpKeys.includes(row.opKey))) {
             outboxStore.delete(row.opKey);
           }
         }

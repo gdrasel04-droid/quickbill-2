@@ -42,14 +42,17 @@ import {
   getDeviceId,
   getLastCloudSyncForShop,
   getOfflineSnapshot,
+  getOutboxForShop,
   getPendingOutboxIdsFor,
   getQueuedOutboxMutations,
   hydrateOutboxFromIndexedDb,
   markCloudSyncTimestamp,
   markRecentLocalMutation,
+  purgeOutboxEntriesMatching,
   removeOfflineMutation,
   setFlushingState,
   subscribeOfflineSnapshot,
+  idbGetDataset,
 } from './offlineDb';
 export {
   getCloudSyncMode,
@@ -57,11 +60,15 @@ export {
   getDeviceId,
   getLastCloudSyncForShop,
   getOfflineSnapshot,
+  getOutboxForShop,
   getPendingOutboxIdsFor,
+  getQueuedOutboxMutations,
   hydrateOutboxFromIndexedDb,
+  purgeOutboxEntriesMatching,
+  removeOfflineMutation,
   subscribeOfflineSnapshot,
 };
-export type { CloudSyncMode, OfflineSyncSnapshot };
+export type { CloudSyncMode, OfflineSyncSnapshot, OfflineSyncMutation };
 export interface FirestoreSnapshotMeta {
   fromCache?: boolean;
   hasPendingWrites?: boolean;
@@ -164,6 +171,7 @@ import {
   addDeletedCreditDebitNoteId,
   getDeletedPartyPaymentIds,
   addDeletedPartyPaymentId,
+  setActiveStorageShopId,
 } from './storage';
 import { sanitizeItemWarranty } from './helpers';
 import { deductCartItemsFromInventory, generateNextSequentialId } from './dedupe';
@@ -395,6 +403,65 @@ export async function resumeFirestoreNetwork(): Promise<void> {
     }
   });
   return _networkToggleChain;
+}
+
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const isResourceExhaustedError = (err: any): boolean => {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    code.includes('unavailable') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('maximum bandwidth') ||
+    msg.includes('quota exceeded')
+  );
+};
+
+async function commitBatchSafely(
+  batch: ReturnType<typeof writeBatch>,
+  maxAttempts = 4
+): Promise<void> {
+  const backoffDelays = [1400, 3200, 6500, 10000];
+  let lastErr: any;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await batch.commit();
+      return;
+    } catch (err: any) {
+      lastErr = err;
+      if (!isResourceExhaustedError(err) || attempt >= maxAttempts - 1) {
+        throw err;
+      }
+      await sleepMs(backoffDelays[attempt] || 4000);
+    }
+  }
+  throw lastErr;
+}
+
+export async function cleanupObsoleteOutboxMutations(): Promise<number> {
+  const deletedShops = getDeletedShopTenantIds();
+  const deletedUsers = getDeletedAppUserIds();
+  return purgeOutboxEntriesMatching((entry) => {
+    if (!entry) return false;
+    if (entry.shopId !== '__global__' && deletedShops.has(entry.shopId)) {
+      return true;
+    }
+    if (entry.ownerShopId && deletedShops.has(entry.ownerShopId)) {
+      return true;
+    }
+    if (entry.collection === 'shopTenants' && deletedShops.has(entry.docId)) {
+      return true;
+    }
+    if (
+      entry.collection === 'appUsers' &&
+      (deletedUsers.has(entry.docId) || (entry.payload?.shopId && deletedShops.has(entry.payload.shopId)))
+    ) {
+      return true;
+    }
+    return false;
+  });
 }
 
 function isMutationAllowedForShop(
@@ -727,14 +794,16 @@ export async function syncPurgeDeletedShopCollections(shopId: string): Promise<v
         for (const docSnap of snap.docs) {
           batch.delete(docSnap.ref);
           opCount++;
-          if (opCount >= 400) {
-            await batch.commit().catch(() => {});
+          if (opCount >= 80) {
+            await commitBatchSafely(batch).catch(() => {});
+            await sleepMs(260);
             batch = writeBatch(db);
             opCount = 0;
           }
         }
         if (opCount > 0) {
-          await batch.commit().catch(() => {});
+          await commitBatchSafely(batch).catch(() => {});
+          await sleepMs(200);
         }
       } catch (collErr) {
         console.warn(`[Shop Purge Warning] Could not purge ${cleanId}/${collName}:`, collErr);
@@ -3154,7 +3223,7 @@ export async function syncFullRestore(backup: {
   }
 ): Promise<void> {
   const shopId = (options?.targetShopId || getActiveFirebaseShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
-  const BATCH_LIMIT = 400;
+  const BATCH_LIMIT = 80;
 
   const optionalCollections: {
     name: string;
@@ -3238,7 +3307,8 @@ export async function syncFullRestore(backup: {
     currentBatch.delete(ref);
     opCount++;
     if (opCount >= BATCH_LIMIT) {
-      await currentBatch.commit();
+      await commitBatchSafely(currentBatch);
+      await sleepMs(280);
       currentBatch = writeBatch(db);
       opCount = 0;
     }
@@ -3250,7 +3320,8 @@ export async function syncFullRestore(backup: {
     currentBatch.set(ref, cleanForFirestore(data), { merge: mergeOverride ?? shouldMerge });
     opCount++;
     if (opCount >= BATCH_LIMIT) {
-      await currentBatch.commit();
+      await commitBatchSafely(currentBatch);
+      await sleepMs(280);
       currentBatch = writeBatch(db);
       opCount = 0;
     }
@@ -3340,7 +3411,7 @@ export async function syncFullRestore(backup: {
   }
 
   if (opCount > 0) {
-    await currentBatch.commit();
+    await commitBatchSafely(currentBatch);
   }
 
   console.log(`[Firestore] Full restore completed cleanly for isolated shop ${shopId}.`);
@@ -3406,6 +3477,7 @@ export async function flushOfflineOutbox(
   allowedShopIdOverride?: string | null
 ): Promise<{ synced: number; remaining: number }> {
   await hydrateOutboxFromIndexedDb();
+  await cleanupObsoleteOutboxMutations();
   const effectiveAllowed =
     allowedShopIdOverride !== undefined ? allowedShopIdOverride : _allowedFlushShopId;
   const queued = getQueuedOutboxMutations().filter((entry) =>
@@ -3509,7 +3581,10 @@ export interface PulledCloudSnapshot {
 
 export async function pullShopSnapshotOnce(
   shopIdOverride?: string,
-  allowedShopIdOverride?: string | null
+  allowedShopIdOverride?: string | null,
+  options?: {
+    ignoreDeletedTombstones?: boolean;
+  }
 ): Promise<PulledCloudSnapshot | null> {
   if (!isBrowserOnline()) return null;
   const shopId = (shopIdOverride || getActiveFirebaseShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
@@ -3518,7 +3593,13 @@ export async function pullShopSnapshotOnce(
   await flushOfflineOutbox(allowedShopIdOverride);
   await resumeFirestoreNetwork();
 
+  const prevStorageShopId = getActiveStorageShopId();
+  const switchedStorageScope = prevStorageShopId !== shopId;
   try {
+    if (switchedStorageScope) {
+      setActiveStorageShopId(shopId, false);
+    }
+
     const [
       shopsSnap,
       usersSnap,
@@ -3594,6 +3675,10 @@ export async function pullShopSnapshotOnce(
       return list;
     };
 
+    const ignoreTombstones = Boolean(options?.ignoreDeletedTombstones);
+    const ts = <T,>(fn: () => Set<string>): Set<string> =>
+      ignoreTombstones ? new Set<string>() : fn();
+
     const deletedShops = getDeletedShopTenantIds();
     const shopTenants = collect<ShopTenant>(shopsSnap, deletedShops).map(normalizeShop1TenantEmail);
     if (!shopTenants.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
@@ -3601,14 +3686,14 @@ export async function pullShopSnapshotOnce(
     }
     shopTenants.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
 
-    const inventory = collect<InventoryItem>(invSnap, getDeletedInventoryIds()).filter(
+    const inventory = collect<InventoryItem>(invSnap, ts(getDeletedInventoryIds)).filter(
       (i) => !LEGACY_MOCK_PROD_IDS.includes(i.id)
     );
-    const invoices = collect<Invoice>(invoicesSnap, getDeletedInvoiceIds());
+    const invoices = collect<Invoice>(invoicesSnap, ts(getDeletedInvoiceIds));
 
     let settings: ShopSettings | null = null;
     if (settingsSnap && settingsSnap.exists()) {
-      const baseDefaults = getDefaultBaseSettingsForCurrentShop();
+      const baseDefaults = getDefaultBaseSettingsForShop(shopId);
       const remote = settingsSnap.data() as ShopSettings;
       settings = {
         ...baseDefaults,
@@ -3635,37 +3720,206 @@ export async function pullShopSnapshotOnce(
       inventory,
       invoices,
       settings,
-      expenses: collect<ShopExpense>(expensesSnap, getDeletedExpenseIds()),
-      balanceTransfers: collect<BalanceTransferRecord>(transfersSnap, getDeletedTransferIds()),
+      expenses: collect<ShopExpense>(expensesSnap, ts(getDeletedExpenseIds)),
+      balanceTransfers: collect<BalanceTransferRecord>(transfersSnap, ts(getDeletedTransferIds)),
       balancePools,
-      repairs: collect<RepairJob>(repairsSnap, getDeletedRepairIds()),
-      customerDues: collect<CustomerDueRecord>(duesSnap, getDeletedDueIds()),
-      purchases: collect<PurchaseRecord>(purchasesSnap, getDeletedPurchaseIds()),
-      usedPhones: collect<UsedPhonePurchase>(usedPhonesSnap, getDeletedUsedPhoneIds()),
-      consignments: collect<ConsignmentItem>(consignmentsSnap, getDeletedConsignmentIds()),
-      customers: collect<CustomerRecord>(customersSnap, getDeletedCustomerIds()),
-      parties: collect<PartySupplierRecord>(partiesSnap, getDeletedPartyIds()),
-      customerAdvances: collect<CustomerAdvanceRecord>(advancesSnap, getDeletedCustomerAdvanceIds()),
-      ownerHandoverPurchases: collect<OwnerHandoverPurchase>(handoverPurchasesSnap, getDeletedOwnerHandoverPurchaseIds()),
-      ownerHandovers: collect<OwnerHandoverRecord>(handoversSnap, getDeletedOwnerHandoverIds()),
-      cashBankEntries: collect<CashBankEntry>(cashBankSnap, getDeletedCashBankEntryIds()),
-      bankAccounts: collect<BankAccount>(bankAccountsSnap, getDeletedBankAccountIds()),
-      fieldAgents: collect<FieldAgent>(agentsSnap, getDeletedFieldAgentIds()),
-      agentHandovers: collect<AgentHandoverRecord>(agentHandoversSnap, getDeletedAgentHandoverIds()),
-      cashClosings: collect<DailyCashClosing>(cashClosingsSnap, getDeletedCashClosingIds()),
-      godowns: collect<Godown>(godownsSnap, getDeletedGodownIds()),
-      stockTransfers: collect<StockTransferRecord>(stockTransfersSnap, getDeletedStockTransferIds()),
-      pdcCheques: collect<PdcChequeRecord>(pdcChequesSnap, getDeletedPdcChequeIds()),
-      saleOrders: collect<SaleOrder>(saleOrdersSnap, getDeletedSaleOrderIds()),
-      creditDebitNotes: collect<CreditDebitNote>(creditDebitNotesSnap, getDeletedCreditDebitNoteIds()),
-      partyPayments: collect<PartyPaymentRecord>(partyPaymentsSnap, getDeletedPartyPaymentIds()),
+      repairs: collect<RepairJob>(repairsSnap, ts(getDeletedRepairIds)),
+      customerDues: collect<CustomerDueRecord>(duesSnap, ts(getDeletedDueIds)),
+      purchases: collect<PurchaseRecord>(purchasesSnap, ts(getDeletedPurchaseIds)),
+      usedPhones: collect<UsedPhonePurchase>(usedPhonesSnap, ts(getDeletedUsedPhoneIds)),
+      consignments: collect<ConsignmentItem>(consignmentsSnap, ts(getDeletedConsignmentIds)),
+      customers: collect<CustomerRecord>(customersSnap, ts(getDeletedCustomerIds)),
+      parties: collect<PartySupplierRecord>(partiesSnap, ts(getDeletedPartyIds)),
+      customerAdvances: collect<CustomerAdvanceRecord>(advancesSnap, ts(getDeletedCustomerAdvanceIds)),
+      ownerHandoverPurchases: collect<OwnerHandoverPurchase>(handoverPurchasesSnap, ts(getDeletedOwnerHandoverPurchaseIds)),
+      ownerHandovers: collect<OwnerHandoverRecord>(handoversSnap, ts(getDeletedOwnerHandoverIds)),
+      cashBankEntries: collect<CashBankEntry>(cashBankSnap, ts(getDeletedCashBankEntryIds)),
+      bankAccounts: collect<BankAccount>(bankAccountsSnap, ts(getDeletedBankAccountIds)),
+      fieldAgents: collect<FieldAgent>(agentsSnap, ts(getDeletedFieldAgentIds)),
+      agentHandovers: collect<AgentHandoverRecord>(agentHandoversSnap, ts(getDeletedAgentHandoverIds)),
+      cashClosings: collect<DailyCashClosing>(cashClosingsSnap, ts(getDeletedCashClosingIds)),
+      godowns: collect<Godown>(godownsSnap, ts(getDeletedGodownIds)),
+      stockTransfers: collect<StockTransferRecord>(stockTransfersSnap, ts(getDeletedStockTransferIds)),
+      pdcCheques: collect<PdcChequeRecord>(pdcChequesSnap, ts(getDeletedPdcChequeIds)),
+      saleOrders: collect<SaleOrder>(saleOrdersSnap, ts(getDeletedSaleOrderIds)),
+      creditDebitNotes: collect<CreditDebitNote>(creditDebitNotesSnap, ts(getDeletedCreditDebitNoteIds)),
+      partyPayments: collect<PartyPaymentRecord>(partyPaymentsSnap, ts(getDeletedPartyPaymentIds)),
       globalPublicVerifyUrl,
     };
   } catch (err) {
     console.warn('[Cloud Pull] One-shot pull warning:', err);
     return null;
   } finally {
+    if (switchedStorageScope) {
+      setActiveStorageShopId(prevStorageShopId, false);
+    }
     if (getCloudSyncMode() === 'economy') {
+      await pauseFirestoreNetwork();
+    }
+  }
+}
+
+export async function pushMissingLocalRecordsToCloud(params: {
+  targetShopId?: string;
+  localDatasets: Record<string, any[] | undefined>;
+  scanOrphanedShopCaches?: boolean;
+}): Promise<{
+  pushedTotal: number;
+  pushedInvoices: number;
+  pushedOther: number;
+}> {
+  if (!isBrowserOnline()) {
+    return { pushedTotal: 0, pushedInvoices: 0, pushedOther: 0 };
+  }
+  const shopId = (params.targetShopId || getActiveFirebaseShopId() || DEFAULT_MAIN_SHOP_ID).trim() || DEFAULT_MAIN_SHOP_ID;
+  const wasEconomy = getCloudSyncMode() === 'economy';
+  await resumeFirestoreNetwork();
+
+  try {
+    const collectionBaseKeys: Record<string, { lsKey: string; getDeleted: () => Set<string> }> = {
+      inventory: { lsKey: 'bulbul_inventory_bhd_v2', getDeleted: getDeletedInventoryIds },
+      invoices: { lsKey: 'bulbul_invoices_bhd_v2', getDeleted: getDeletedInvoiceIds },
+      expenses: { lsKey: 'bulbul_expenses_bhd_v1', getDeleted: getDeletedExpenseIds },
+      balanceTransfers: { lsKey: 'bulbul_balance_transfers_v1', getDeleted: getDeletedTransferIds },
+      repairs: { lsKey: 'bulbul_repairs_bhd_v1', getDeleted: getDeletedRepairIds },
+      customerDues: { lsKey: 'bulbul_customer_dues_bhd_v1', getDeleted: getDeletedDueIds },
+      purchases: { lsKey: 'bulbul_purchases_bhd_v1', getDeleted: getDeletedPurchaseIds },
+      usedPhones: { lsKey: 'bulbul_used_phones_v1', getDeleted: getDeletedUsedPhoneIds },
+      consignments: { lsKey: 'bulbul_consignments_v1', getDeleted: getDeletedConsignmentIds },
+      customers: { lsKey: 'bulbul_pos_registered_customers_v1', getDeleted: getDeletedCustomerIds },
+      parties: { lsKey: 'bulbul_pos_registered_parties_v1', getDeleted: getDeletedPartyIds },
+      customerAdvances: { lsKey: 'bulbul_customer_advances_v1', getDeleted: getDeletedCustomerAdvanceIds },
+      ownerHandoverPurchases: { lsKey: 'bulbul_owner_handover_purchases_v1', getDeleted: getDeletedOwnerHandoverPurchaseIds },
+      ownerHandovers: { lsKey: 'bulbul_owner_handovers_v1', getDeleted: getDeletedOwnerHandoverIds },
+      cashBankEntries: { lsKey: 'bulbul_cash_bank_entries_v1', getDeleted: getDeletedCashBankEntryIds },
+      bankAccounts: { lsKey: 'bulbul_bank_accounts_v1', getDeleted: getDeletedBankAccountIds },
+      fieldAgents: { lsKey: 'bulbul_field_agents_v1', getDeleted: getDeletedFieldAgentIds },
+      agentHandovers: { lsKey: 'bulbul_agent_handovers_v1', getDeleted: getDeletedAgentHandoverIds },
+      cashClosings: { lsKey: 'bulbul_cash_closings_v1', getDeleted: getDeletedCashClosingIds },
+      godowns: { lsKey: 'bulbul_godowns_v1', getDeleted: getDeletedGodownIds },
+      stockTransfers: { lsKey: 'bulbul_stock_transfers_v1', getDeleted: getDeletedStockTransferIds },
+      pdcCheques: { lsKey: 'bulbul_pdc_cheques_v1', getDeleted: getDeletedPdcChequeIds },
+      saleOrders: { lsKey: 'bulbul_sale_orders_v1', getDeleted: getDeletedSaleOrderIds },
+      creditDebitNotes: { lsKey: 'bulbul_credit_debit_notes_v1', getDeleted: getDeletedCreditDebitNoteIds },
+      partyPayments: { lsKey: 'bulbul_party_payments_v1', getDeleted: getDeletedPartyPaymentIds },
+    };
+
+    // Detect any leftover deleted-shop caches (e.g., shop_shop-2__...) on Mobile/PC when recovering into Primary S1
+    const orphanShopIds = new Set<string>();
+    if (params.scanOrphanedShopCaches && shopId === DEFAULT_MAIN_SHOP_ID && typeof localStorage !== 'undefined') {
+      const deletedShops = getDeletedShopTenantIds();
+      deletedShops.forEach((sid) => {
+        if (sid && sid !== DEFAULT_MAIN_SHOP_ID) orphanShopIds.add(sid);
+      });
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('shop_') && k.includes('__')) {
+          const sid = k.slice(5, k.indexOf('__')).trim();
+          if (sid && sid !== DEFAULT_MAIN_SHOP_ID && deletedShops.has(sid)) {
+            orphanShopIds.add(sid);
+          }
+        }
+      }
+    }
+
+    const collNames = Object.keys(collectionBaseKeys);
+    const remoteSnaps = await Promise.all(
+      collNames.map((name) => getDocs(getShopCollectionRef(name, shopId)))
+    );
+
+    const prevStorageShop = getActiveStorageShopId();
+    if (prevStorageShop !== shopId) {
+      setActiveStorageShopId(shopId, false);
+    }
+
+    let pushedInvoices = 0;
+    let pushedOther = 0;
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    try {
+      for (let idx = 0; idx < collNames.length; idx++) {
+        const collName = collNames[idx];
+        const meta = collectionBaseKeys[collName];
+        const snap = remoteSnaps[idx];
+        const remoteIds = new Set<string>();
+        snap?.forEach((d) => remoteIds.add(d.id));
+
+        const deletedIds = meta.getDeleted();
+        const candidateMap = new Map<string, any>();
+
+        const addCandidates = (items?: any[] | null) => {
+          if (!Array.isArray(items)) return;
+          for (const item of items) {
+            if (!item || !item.id) continue;
+            if (collName === 'inventory' && LEGACY_MOCK_PROD_IDS.includes(item.id)) continue;
+            if (deletedIds.has(item.id)) continue;
+            if (remoteIds.has(item.id)) continue;
+            if (!candidateMap.has(item.id)) {
+              candidateMap.set(item.id, item);
+            }
+          }
+        };
+
+        addCandidates(params.localDatasets[collName]);
+
+        // Also scan active IndexedDB key + any orphaned deleted-shop caches (if S2 -> S1 promoted)
+        const activeScopedKey = shopId === DEFAULT_MAIN_SHOP_ID ? meta.lsKey : `shop_${shopId}__${meta.lsKey}`;
+        const activeIdb = await idbGetDataset<any[]>(activeScopedKey).catch(() => null);
+        addCandidates(activeIdb);
+
+        for (const orphanSid of orphanShopIds) {
+          const orphanKey = `shop_${orphanSid}__${meta.lsKey}`;
+          try {
+            if (typeof localStorage !== 'undefined') {
+              const rawLs = localStorage.getItem(orphanKey);
+              if (rawLs) addCandidates(JSON.parse(rawLs));
+            }
+          } catch {
+            // ignore
+          }
+          const orphanIdb = await idbGetDataset<any[]>(orphanKey).catch(() => null);
+          addCandidates(orphanIdb);
+        }
+
+        for (const item of candidateMap.values()) {
+          batch.set(getShopDocRef(collName, item.id, shopId), cleanForFirestore(item), {
+            merge: true,
+          });
+          opCount++;
+          if (collName === 'invoices') {
+            pushedInvoices++;
+          } else {
+            pushedOther++;
+          }
+          if (opCount >= 80) {
+            await commitBatchSafely(batch);
+            await sleepMs(280);
+            batch = writeBatch(db);
+            opCount = 0;
+          }
+        }
+      }
+
+      if (opCount > 0) {
+        await commitBatchSafely(batch);
+      }
+      if (pushedInvoices + pushedOther > 0) {
+        markCloudSyncTimestamp(undefined, shopId);
+      }
+    } finally {
+      if (prevStorageShop !== shopId) {
+        setActiveStorageShopId(prevStorageShop, false);
+      }
+    }
+
+    return {
+      pushedTotal: pushedInvoices + pushedOther,
+      pushedInvoices,
+      pushedOther,
+    };
+  } finally {
+    if (wasEconomy && getOfflineSnapshot(shopId).pendingCount === 0) {
       await pauseFirestoreNetwork();
     }
   }

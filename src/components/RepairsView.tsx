@@ -2049,7 +2049,7 @@ export const RepairsView: React.FC<RepairsViewProps> = ({
                       setWaTargetPhone(e.target.value);
                       if (waPhoneWarning) setWaPhoneWarning('');
                     }}
-                    placeholder={isBn ? 'যেমন: 33782356 বা +973 33782356' : 'e.g. 33782356 or +973 33782356'}
+                    placeholder={isBn ? 'যেমন: 34392298 বা +973 3xxxxxxx' : 'e.g. 34392298 or +973 3xxxxxxx'}
                     className="w-full pl-9 pr-3 py-2 text-xs font-mono font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all text-slate-900"
                   />
                 </div>

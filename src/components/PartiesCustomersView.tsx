@@ -807,7 +807,7 @@ export const PartiesCustomersView: React.FC<PartiesCustomersViewProps> = ({
       sheets: [
         {
           name: 'Customer Summary',
-          title: `${settings.shopName || 'BULBUL PHONES'} - Customer Account Statement`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Customer Account Statement`,
           subtitle: `Customer: ${c.name} | Phone: ${c.phone || 'N/A'}`,
           headers: ['Field', 'Value'],
           rows: [
@@ -896,7 +896,7 @@ export const PartiesCustomersView: React.FC<PartiesCustomersViewProps> = ({
 
       const textX = logoDataUrl ? 38 : 12;
       const cleanShop =
-        sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase() ||
+        sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase() ||
         'QUICK BILL SHOP';
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(13);
@@ -2737,7 +2737,7 @@ export const PartiesCustomersView: React.FC<PartiesCustomersViewProps> = ({
                     onChange={(e) =>
                       setAdvanceForm({ ...advanceForm, customerPhone: e.target.value })
                     }
-                    placeholder="e.g. 33782356"
+                    placeholder="e.g. 34392298"
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>

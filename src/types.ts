@@ -334,6 +334,7 @@ export interface ShopSettings {
   thermalLogoMonochrome?: boolean; // Convert shop logo to crisp monochrome grayscale for thermal print (default true)
   thermalLogoInvert?: boolean; // Invert light/dark on shop logo so dark-background logos print as crisp black-on-white stamps
   thermalQrDarkness?: number; // Custom thermal QR & barcode darkness/contrast percentage (70-250, default 165)
+  thermalExtraEndLines?: number; // Extra blank line feeds (0-20) appended at the end of thermal receipts before auto-cut
   a4PrintColorMode?: 'color' | 'bw'; // 'color' (vivid royal blue/green) vs 'bw' (monochrome black & white)
   a4InvoiceTheme?: A4InvoiceTheme; // Selectable A4 invoice visual theme
   openingCashBalance?: number; // Starting Cash Drawer balance
@@ -910,7 +911,7 @@ export interface OwnerHandoverRecord {
 export interface BankAccount {
   id: string; // e.g. BNK-2026-1001
   bankName: string; // e.g. NBB, BBK, BisB, Al Salam Bank
-  accountName: string; // e.g. Bulbul Phones Main A/C
+  accountName: string; // e.g. Main Business A/C
   accountNumber?: string;
   iban?: string;
   channelTag?: 'Bank Account' | 'BenefitPay' | 'Card Settlement' | 'Multi';

@@ -203,7 +203,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       sheets: [
         {
           name: 'Invoice Summary',
-          title: `${settings.shopName || 'BULBUL PHONES AND ELECTRONICS'} - Invoice #${target.id}`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Invoice #${target.id}`,
           subtitle: `Date: ${formatDateTime(target.date)} | Customer: ${target.customerName || 'Walk-in'} (${target.customerPhone || 'N/A'}) | Method: ${target.paymentMethod}`,
           headers: ['Field', 'Value'],
           rows: [
@@ -718,7 +718,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       sheets: [
         {
           name: 'Invoices Report',
-          title: `${settings.shopName || 'BULBUL PHONES AND ELECTRONICS'} - Sales Invoices Report`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Sales Invoices Report`,
           subtitle: `Period: ${periodLabel} | Status: ${statusFilter} | Method: ${methodFilter}`,
           headers,
           rows: [...rows, ...creditRows],
@@ -755,7 +755,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
           ? [
               {
                 name: 'Debit Notes',
-                title: `${settings.shopName || 'BULBUL PHONES AND ELECTRONICS'} - Supplier Debit Notes`,
+                title: `${settings.shopName || 'Quick Line Phone Accessories'} - Supplier Debit Notes`,
                 headers: ['SL', 'Debit #', 'Date', 'Supplier / Party', 'Phone', 'Reason', 'Ref Bill', 'Settlement', `Taxable (${cur})`, `VAT (${cur})`, `Total (${cur})`],
                 rows: debitNoteRows,
               },
@@ -2143,7 +2143,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                       setTargetPhone(e.target.value);
                       if (phoneWarning) setPhoneWarning('');
                     }}
-                    placeholder={isBn ? 'যেমন: 33782356 বা +973 33782356' : 'e.g. 33782356 or +973 33782356'}
+                    placeholder={isBn ? 'যেমন: 34392298 বা +973 3xxxxxxx' : 'e.g. 34392298 or +973 3xxxxxxx'}
                     className="w-full pl-9 pr-3 py-2 text-xs font-mono font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all text-slate-900"
                   />
                 </div>
@@ -2242,17 +2242,17 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
             />
             <div>
               <h1 className="text-xl font-black text-slate-900 uppercase tracking-tight">
-                {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
               </h1>
               <p className="text-xs font-bold text-blue-900">
-                CR NUMBER: {settings.crNumber || '40977-09'}
+                CR NUMBER: {settings.crNumber || '94103-1'}
               </p>
               <p className="text-[10px] text-slate-600">
                 {settings.address ||
-                  'SHOP 1979A, AIN ABDAN ROAD 846, Block 608 WADIYAN _ SITRA, KINGDOM OF BAHRAIN'}
+                  'Sitra Wadiyan BLOCK:608-ROAD:821-Building:A720, Kingdom of Bahrain'}
               </p>
               <p className="text-[10px] text-slate-600">
-                Phone / WhatsApp: {settings.phone || '+973 33782356'} | Email: {settings.email || 'bulbulphones@gmail.com'}
+                Phone / WhatsApp: {settings.phone || '34392298'} | Email: {settings.email || 'quicklinephone@gmail.com'}
               </p>
             </div>
           </div>

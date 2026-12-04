@@ -16,9 +16,17 @@ import {
   HardDrive,
   Clock,
   Lock,
+  UploadCloud,
+  Trash2,
 } from 'lucide-react';
 import { InventoryItem, Invoice, ShopSettings, ShopTenant } from '../types';
-import { CloudSyncMode, testFirebaseConnection } from '../utils/firebase';
+import {
+  CloudSyncMode,
+  getOutboxForShop,
+  removeOfflineMutation,
+  cleanupObsoleteOutboxMutations,
+  testFirebaseConnection,
+} from '../utils/firebase';
 import { getShopRemainingDays, isShopLicenseExpired } from '../utils/rbac';
 import { useBodyScrollLock } from '../utils/scrollLock';
 
@@ -37,6 +45,11 @@ interface CloudSyncModalProps {
   onChangeSyncMode?: (mode: CloudSyncMode) => void;
   canChangeSyncMode?: boolean;
   onManualSyncNow?: () => Promise<void> | void;
+  onPushMissingLocalToCloud?: () => Promise<{
+    pushedTotal: number;
+    pushedInvoices: number;
+    pushedOther: number;
+  }>;
   language?: 'en' | 'bn';
   activeShop?: ShopTenant | null;
 }
@@ -56,11 +69,14 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   onChangeSyncMode,
   canChangeSyncMode = false,
   onManualSyncNow,
+  onPushMissingLocalToCloud,
   language = 'en',
   activeShop = null,
 }) => {
   const [testing, setTesting] = useState(false);
   const [syncingNow, setSyncingNow] = useState(false);
+  const [pushingMissing, setPushingMissing] = useState(false);
+  const [pushNotice, setPushNotice] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; latencyMs: number } | null>(null);
 
   useBodyScrollLock(isOpen);
@@ -101,14 +117,46 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const handleSyncNowClick = async () => {
     if (!onManualSyncNow) return;
     setSyncingNow(true);
+    setPushNotice(null);
     try {
+      await cleanupObsoleteOutboxMutations();
       await onManualSyncNow();
     } finally {
       setSyncingNow(false);
     }
   };
 
-  const busySync = syncingNow || isFlushingQueue;
+  const handlePushMissingClick = async () => {
+    if (!onPushMissingLocalToCloud) return;
+    setPushingMissing(true);
+    setPushNotice(null);
+    try {
+      const res = await onPushMissingLocalToCloud();
+      if (res.pushedTotal > 0) {
+        setPushNotice(
+          isBn
+            ? `✓ ক্লাউডে পাঠানো সম্পন্ন: ${res.pushedInvoices}টি ইনভয়েস ও ${res.pushedOther}টি অন্যান্য রেকর্ড। এখন অন্য ডিভাইসে "Sync & Pull" দিন।`
+            : `✓ Pushed ${res.pushedInvoices} missing invoice(s) & ${res.pushedOther} record(s) to Cloud. Click "Sync & Pull" on your other device.`
+        );
+      } else {
+        setPushNotice(
+          isBn
+            ? '✓ লোকাল ডিভাইসের সব রেকর্ড আগে থেকেই ক্লাউডে সেভ আছে।'
+            : '✓ Cloud already has all local records from this device.'
+        );
+      }
+    } finally {
+      setPushingMissing(false);
+    }
+  };
+
+  const handleClearQueueEntry = async (opKey: string) => {
+    await removeOfflineMutation(opKey);
+    await cleanupObsoleteOutboxMutations();
+  };
+
+  const queuedItems = getOutboxForShop(activeShop?.id);
+  const busySync = syncingNow || isFlushingQueue || pushingMissing;
 
   const modalMarkup = (
     <div
@@ -289,50 +337,117 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             </div>
           )}
 
-          {/* Pending Offline Outbox Queue Card */}
+          {/* Pending Offline Outbox Queue Card + Local-to-Cloud Recovery */}
           <div
-            className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between gap-3 ${
+            className={`rounded-xl border p-2.5 sm:p-3.5 space-y-2.5 ${
               pendingSyncCount > 0
                 ? 'bg-indigo-50 border-indigo-200'
                 : 'bg-slate-50 border-slate-200'
             }`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`p-2 rounded-lg shrink-0 ${
-                  pendingSyncCount > 0 ? 'bg-indigo-600 text-white' : 'bg-emerald-100 text-emerald-700'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900">
-                  {pendingSyncCount > 0
-                    ? isBn
-                      ? `${pendingSyncCount}টি অফলাইন কাজ Cloud-এ যাওয়ার অপেক্ষায়`
-                      : `${pendingSyncCount} offline change(s) queued to sync`
-                    : isBn
-                    ? 'সব অফলাইন কাজ Cloud-এ সিঙ্ক সম্পন্ন'
-                    : 'All local changes synced with Cloud'}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`p-2 rounded-lg shrink-0 ${
+                    pendingSyncCount > 0 ? 'bg-indigo-600 text-white' : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4" />
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  {isBn
-                    ? 'IndexedDB + LocalStorage ব্যাকআপ চালু'
-                    : 'IndexedDB + LocalStorage outbox protected'}
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900">
+                    {pendingSyncCount > 0
+                      ? isBn
+                        ? `${pendingSyncCount}টি অফলাইন কাজ Cloud-এ যাওয়ার অপেক্ষায়`
+                        : `${pendingSyncCount} offline change(s) queued to sync`
+                      : isBn
+                      ? 'সব অফলাইন কাজ Cloud-এ সিঙ্ক সম্পন্ন'
+                      : 'All local changes synced with Cloud'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {isBn
+                      ? 'IndexedDB + LocalStorage ব্যাকআপ চালু'
+                      : 'IndexedDB + LocalStorage outbox protected'}
+                  </div>
                 </div>
               </div>
+
+              {onManualSyncNow && (
+                <button
+                  type="button"
+                  onClick={handleSyncNowClick}
+                  disabled={!isOnline || busySync}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
+                  <span>{syncingNow ? (isBn ? 'সিঙ্ক হচ্ছে...' : 'Syncing...') : isBn ? 'এখনই সিঙ্ক করুন' : 'Sync & Pull'}</span>
+                </button>
+              )}
             </div>
 
-            {onManualSyncNow && (
-              <button
-                type="button"
-                onClick={handleSyncNowClick}
-                disabled={!isOnline || busySync}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${busySync ? 'animate-spin' : ''}`} />
-                <span>{busySync ? (isBn ? 'সিঙ্ক হচ্ছে...' : 'Syncing...') : isBn ? 'এখনই সিঙ্ক করুন' : 'Sync & Pull'}</span>
-              </button>
+            {queuedItems.length > 0 && (
+              <div className="bg-white rounded-lg border border-indigo-200 p-2 space-y-1.5">
+                <div className="text-[10.5px] font-bold text-indigo-900">
+                  {isBn ? 'অপেক্ষমাণ আইটেম (Queued Details):' : 'Queued Items:'}
+                </div>
+                {queuedItems.slice(0, 5).map((q) => (
+                  <div
+                    key={q.opKey}
+                    className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 px-2 py-1 rounded border border-slate-200"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-800">
+                        {q.collection} • {q.docId}
+                      </span>
+                      {q.lastError && (
+                        <div className="text-[10px] text-rose-600 truncate">{q.lastError}</div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearQueueEntry(q.opKey)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                      title={isBn ? 'আটকে থাকা কিউ মুছুন' : 'Clear stuck queue item'}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{isBn ? 'মুছুন' : 'Clear'}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {onPushMissingLocalToCloud && (
+              <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[10.5px] text-slate-600 leading-snug max-w-[65%]">
+                  {isBn
+                    ? 'মোবাইল ও PC-তে ইনভয়েস সংখ্যা কম-বেশি হলে বেশি ডেটা থাকা ডিভাইস থেকে এটি ক্লিক করুন।'
+                    : 'If one device has extra local invoices missing in Cloud, push them safely without overwriting newer records.'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handlePushMissingClick()}
+                  disabled={!isOnline || busySync}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer shrink-0"
+                >
+                  <UploadCloud className={`w-3.5 h-3.5 ${pushingMissing ? 'animate-bounce' : ''}`} />
+                  <span>
+                    {pushingMissing
+                      ? isBn
+                        ? 'পাঠানো হচ্ছে...'
+                        : 'Pushing...'
+                      : isBn
+                      ? 'লোকাল ডেটা ক্লাউডে পাঠান'
+                      : 'Push Local -> Cloud'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {pushNotice && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold">
+                {pushNotice}
+              </div>
             )}
           </div>
 

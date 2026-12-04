@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'quick-bill-2-offline-v7';
+const CACHE_VERSION = 'quick-bill-2-offline-v8';
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',

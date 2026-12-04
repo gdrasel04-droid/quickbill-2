@@ -1,33 +1,29 @@
 import { InventoryItem, Invoice, ShopSettings } from '../types';
 
 export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
-  shopName: 'BULBUL PHONES AND ELECTRONICS',
+  shopName: 'Quick Line Phone Accessories',
   country: 'BH',
-  phone: '+973 33782356',
-  address: 'SHOP 1979A, AIN ABDAN ROAD 846, Block 608 WADIYAN _ SITRA, KINGDOM OF BAHRAIN',
-  crNumber: '40977-09',
-  email: 'bulbulphones@gmail.com',
+  phone: '34392298',
+  address: 'Sitra Wadiyan BLOCK:608-ROAD:821-Building:A720',
+  crNumber: '94103-1',
+  email: 'quicklinephone@gmail.com',
   currency: 'BHD',
   defaultTerms: `1. 7 Days Replacement guarantee for official manufacturing defects.
-2. 6 Months standard Shop Service Warranty for eligible smartphones & devices.
-3. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
-4. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
-5. Accessories & Cables carry 1 month replacement guarantee if physically undamaged.
-For warranty support & inquiries, call: +973 33782356`,
+2. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
+3. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
+For warranty support & inquiries, call: 34392298`,
   warrantyPolicy: `1. 7 Days Replacement guarantee for official manufacturing defects.
-2. 6 Months standard Shop Service Warranty for eligible smartphones & devices.
-3. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
-4. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
-5. Accessories & Cables carry 1 month replacement guarantee if physically undamaged.
-For warranty support & inquiries, call: +973 33782356`,
-  logoUrl: '/logo.jpg',
-  invoiceFooterNote: 'THANK YOU FOR YOUR BUSINESS • BULBUL PHONES & ELECTRONICS',
+2. No warranty claims will be accepted for physical cracks, liquid/water damage, or unauthorized repairs.
+3. Original Invoice and intact IMEI/Serial tag are mandatory for all warranty claims.
+For warranty support & inquiries, call: 34392298`,
+  logoUrl: '/quick-bill-logo.png',
+  invoiceFooterNote: 'THANK YOU FOR YOUR BUSINESS • QUICK LINE PHONE ACCESSORIES',
   whatsAppTargetApp: 'web',
   invoiceStartNumber: 1,
   nextInvoiceSeq: 1,
-  enableVat: true,
+  enableVat: false,
   defaultVatRate: 10,
-  vatAccountNumber: '200004097700002',
+  vatAccountNumber: '',
   vatPricingMode: 'inclusive',
   desktopThermalLeftMarginMm: 11,
   thermalFitMode: 'fit-paper',
@@ -36,6 +32,7 @@ For warranty support & inquiries, call: +973 33782356`,
   thermalLogoMonochrome: true,
   thermalLogoInvert: false,
   thermalQrDarkness: 165,
+  thermalExtraEndLines: 0,
   a4InvoiceTheme: 'classic',
   enableCardFee: false,
   cardFeePercent: 0,

@@ -62,6 +62,7 @@ import {
 import {
   formatCurrency,
   formatDateTime,
+  formatWhatsAppPhoneNumber,
   getShopCountryLabels,
   optimizeImageForStorage,
   parseSafeIsoDate,
@@ -2267,7 +2268,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             <button
               onClick={() => {
                 const cl = getShopCountryLabels(settings);
-                void rsAlert(`Shop: ${settings.shopName}\n${cl.regShort}: ${settings.crNumber || (cl.isBD ? 'N/A' : '40977-09')}`);
+                void rsAlert(`Shop: ${settings.shopName}\n${cl.regShort}: ${settings.crNumber || (cl.isBD ? 'N/A' : '94103-1')}`);
               }}
               className="hover:text-blue-700 cursor-pointer"
             >
@@ -2307,21 +2308,21 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="hidden md:flex items-center gap-2 text-xs">
             <span className="text-slate-500">Call / Chat Support:</span>
             <a
-              href="https://wa.me/97333782356"
+              href={`https://wa.me/${formatWhatsAppPhoneNumber(settings.phone || '34392298')}`}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded border border-emerald-200 hover:bg-emerald-100 transition-colors"
             >
               <Phone className="w-3 h-3 text-emerald-600" />
-              <span>33782356</span>
+              <span>{settings.phone || '34392298'}</span>
             </a>
             <span className="text-slate-300">|</span>
             <a
-              href="tel:33782356"
+              href={`tel:${(settings.phone || '34392298').replace(/[^+\d]/g, '')}`}
               className="inline-flex items-center gap-1 text-blue-700 hover:underline font-semibold"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              Get Instant Online Support: 33782356
+              Shop Hotline: {settings.phone || '34392298'}
             </a>
           </div>
 

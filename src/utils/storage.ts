@@ -38,8 +38,6 @@ import {
 } from '../data/initialData';
 import {
   DEFAULT_MAIN_SHOP_ID,
-  LEGACY_SHOP1_EMAIL,
-  PRIMARY_SHOP1_EMAIL,
   buildDefaultShopSettingsForTenant,
   getDefaultMainShopTenant,
   normalizeShop1TenantEmail,
@@ -292,12 +290,6 @@ export const addDeletedAppUserId = (id: string): void => {
 };
 
 const normalizeLegacyShop1AppUser = (user: AppUserAccount): AppUserAccount => {
-  if (
-    user.shopId === DEFAULT_MAIN_SHOP_ID &&
-    (user.email || '').trim().toLowerCase() === LEGACY_SHOP1_EMAIL
-  ) {
-    return { ...user, email: PRIMARY_SHOP1_EMAIL };
-  }
   return user;
 };
 

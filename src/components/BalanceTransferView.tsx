@@ -882,7 +882,7 @@ export const BalanceTransferView: React.FC<BalanceTransferViewProps> = ({
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    doc.text(sanitizePdfText(settings.shopName || 'BULBUL PHONES').toUpperCase(), 14, 11);
+    doc.text(sanitizePdfText(settings.shopName || 'Quick Line Phone Accessories').toUpperCase(), 14, 11);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(`Balance Transfer & Remittance Report (${activeTab.toUpperCase()} | ${dateFilter.toUpperCase()})`, 14, 18);

@@ -46,7 +46,7 @@ export const getShopCountryLabels = (
     regLongEn: isBD ? 'Trade License No.' : 'CR NUMBER',
     regLabelEn: isBD ? 'Trade License No.' : 'Commercial Registration (CR No.)',
     regLabelBn: isBD ? 'ট্রেড লাইসেন্স নম্বর' : 'বাণিজ্যিক নিবন্ধন (CR নম্বর)',
-    regPlaceholder: isBD ? 'e.g. TRAD/DSCC/012345/2026' : 'e.g. 40977-09',
+    regPlaceholder: isBD ? 'e.g. TRAD/DSCC/012345/2026' : 'e.g. 94103-1',
     taxShort: isBD ? 'VAT BIN' : 'VAT TRN',
     taxMini: isBD ? 'BIN' : 'TRN',
     taxAuthorityShort: isBD ? 'BD NBR (Mushak)' : 'Bahrain NBR',
@@ -57,7 +57,7 @@ export const getShopCountryLabels = (
     taxLabelBn: isBD
       ? 'বাংলাদেশ ভ্যাট BIN / মূসক নিবন্ধন নম্বর (১৩ ডিজিট)'
       : 'বাহরাইন অফিসিয়াল ভ্যাট অ্যাকাউন্ট নম্বর / TRN (১৫ ডিজিট)',
-    taxPlaceholder: isBD ? '0012345670101 (13 Digits)' : '200004097700002',
+    taxPlaceholder: isBD ? '0012345670101 (13 Digits)' : '200000000000002 (15 Digits)',
     tinLabelEn: isBD ? 'e-TIN Number (12 Digits, Optional)' : 'Taxpayer ID (Optional)',
     tinLabelBn: isBD ? 'ই-টিআইএন (e-TIN) নম্বর (ঐচ্ছিক)' : 'ট্যাক্সপেয়ার আইডি (ঐচ্ছিক)',
     tinPlaceholder: isBD ? 'e.g. 123456789012' : 'Optional Taxpayer ID',
@@ -387,7 +387,7 @@ export const generateWhatsAppInvoiceText = (
   invoice: Invoice,
   settings: ShopSettings
 ): string => {
-  const firmName = settings.shopName || 'Bulbul Phones & Electronics';
+  const firmName = settings.shopName || 'Quick Line Phone Accessories';
   const invoiceAmount = formatCurrency(invoice.total, settings.currency);
   const due = Math.max(0, +(invoice.total - (invoice.paidAmount || 0)).toFixed(3));
   const transactionBalance = formatCurrency(due, settings.currency);
@@ -425,7 +425,7 @@ export const generateWhatsAppPurchaseText = (
   purchase: PurchaseRecord,
   settings: ShopSettings
 ): string => {
-  const firmName = settings.shopName || 'Bulbul Phones & Electronics';
+  const firmName = settings.shopName || 'Quick Line Phone Accessories';
   const totalAmt = Number(purchase.totalAmount) || 0;
   const paidAmt =
     typeof purchase.paidAmount === 'number' ? purchase.paidAmount : totalAmt;
@@ -450,7 +450,7 @@ export const generateWhatsAppRepairText = (
   repair: RepairJob,
   settings: ShopSettings
 ): string => {
-  const firmName = settings.shopName || 'Bulbul Phones & Electronics';
+  const firmName = settings.shopName || 'Quick Line Phone Accessories';
   const est = Number(repair.estimatedCost) || 0;
   const adv = Number(repair.advancePaid) || 0;
   const due =

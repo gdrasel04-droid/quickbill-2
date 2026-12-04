@@ -582,6 +582,20 @@ export interface BuiltThermalReceiptDocument {
 }
 
 /**
+ * Renders non-collapsing vertical line spacers at the bottom of a thermal receipt
+ * or repair ticket so the printer feeds exact blank lines before auto-cut.
+ */
+function buildThermalExtraEndLinesHtml(extraLinesRaw?: number, is58?: boolean): string {
+  const count = Math.max(0, Math.min(20, Math.floor(Number(extraLinesRaw) || 0)));
+  if (count <= 0) return '';
+  const lineH = is58 ? '4mm' : '4.5mm';
+  const divs = Array.from({ length: count })
+    .map(() => `<div style="height:${lineH};line-height:${lineH};font-size:1px;">&nbsp;</div>`)
+    .join('');
+  return `<div class="thermal-extra-feed" aria-hidden="true">${divs}</div>`;
+}
+
+/**
  * Builds a complete standalone thermal receipt HTML document + CSS payload.
  * Shared by both standard browser printing and Electron Silent Print Bridge.
  */
@@ -598,14 +612,14 @@ export const buildThermalReceiptDocument = (
 
   const countryLabels = getShopCountryLabels(settings);
   const isBD = countryLabels.isBD;
-  const shopName = settings.shopName || 'BULBUL PHONES & ELECTRONICS';
-  const crNumber = settings.crNumber || (isBD ? '' : '40977-09');
-  const phone = settings.phone || (isBD ? '' : '+973 33782356');
-  const address = settings.address || (isBD ? countryLabels.defaultAddress : 'Sitra, Kingdom of Bahrain 🇧🇭');
+  const shopName = settings.shopName || 'QUICK LINE PHONE ACCESSORIES';
+  const crNumber = settings.crNumber || (isBD ? '' : '94103-1');
+  const phone = settings.phone || (isBD ? '' : '34392298');
+  const address = settings.address || (isBD ? countryLabels.defaultAddress : 'Sitra Wadiyan BLOCK:608-ROAD:821-Building:A720, Kingdom of Bahrain');
   const currency = settings.currency || (isBD ? 'BDT' : 'BD');
   const decimals = getCurrencyDecimals(currency);
   const isVat = settings.enableVat === true || (Number(invoice.tax) || 0) > 0;
-  const vatTrn = settings.vatAccountNumber || (isBD ? '' : '200004097700002');
+  const vatTrn = settings.vatAccountNumber || '';
 
   const paidAmt = typeof invoice.paidAmount === 'number' ? invoice.paidAmount : invoice.total;
   const dueAmt = Math.max(0, +(invoice.total - paidAmt).toFixed(decimals));
@@ -1383,6 +1397,7 @@ export const buildThermalReceiptDocument = (
               </div>`
             : ''
         }
+        ${buildThermalExtraEndLinesHtml(settings.thermalExtraEndLines, is58)}
       </div>
   `;
 
@@ -1522,9 +1537,9 @@ export const buildThermalRepairTicketDocument = (
 
   const countryLabels = getShopCountryLabels(settings);
   const isBD = countryLabels.isBD;
-  const shopName = settings.shopName || 'BULBUL PHONES & ELECTRONICS';
-  const crNumber = settings.crNumber || (isBD ? '' : '40977-09');
-  const phone = settings.phone || (isBD ? '' : '+973 33782356');
+  const shopName = settings.shopName || 'QUICK LINE PHONE ACCESSORIES';
+  const crNumber = settings.crNumber || (isBD ? '' : '94103-1');
+  const phone = settings.phone || (isBD ? '' : '34392298');
   const address = settings.address || countryLabels.defaultAddress;
   const currency = settings.currency || (isBD ? 'BDT' : 'BD');
   const decimals = getCurrencyDecimals(currency);
@@ -1843,6 +1858,7 @@ export const buildThermalRepairTicketDocument = (
         </div>
 
         <div class="footer-note">*** ${escapeHtml(customFooter)} ***</div>
+        ${buildThermalExtraEndLinesHtml(settings.thermalExtraEndLines, is58)}
       </div>
   `;
 

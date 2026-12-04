@@ -127,6 +127,11 @@ interface NavbarProps {
   syncMode?: CloudSyncMode;
   onChangeSyncMode?: (mode: CloudSyncMode) => void;
   onManualSyncNow?: () => Promise<void> | void;
+  onPushMissingLocalToCloud?: () => Promise<{
+    pushedTotal: number;
+    pushedInvoices: number;
+    pushedOther: number;
+  }>;
   language?: Language;
   onToggleLanguage?: () => void;
   onSetLanguage?: (lang: Language) => void;
@@ -186,6 +191,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   syncMode = 'live',
   onChangeSyncMode,
   onManualSyncNow,
+  onPushMissingLocalToCloud,
   language = 'en',
   onToggleLanguage,
   onSetLanguage,
@@ -270,17 +276,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   const displayShopName = isSuperAdminConsoleMode
     ? 'Quick BILL-2'
     : (settings.shopName || activeShop?.shopName || 'Quick BILL-2').trim();
-  const isMainBulbulBrand =
-    !isSuperAdminConsoleMode && displayShopName.toUpperCase().includes('BULBUL PHONES');
-  const brandPrimaryTitle = isSuperAdminConsoleMode
-    ? 'Quick BILL-2'
-    : isMainBulbulBrand
-    ? 'BULBUL PHONES'
-    : displayShopName;
+  const brandPrimaryTitle = isSuperAdminConsoleMode ? 'Quick BILL-2' : displayShopName;
   const brandSubTitle = isSuperAdminConsoleMode
     ? 'SUPER ADMIN CONSOLE'
-    : isMainBulbulBrand
-    ? '& ELECTRONICS'
     : activeShop?.slotNumber
     ? `Quick BILL-2 • SHOP #${activeShop.slotNumber}`
     : 'Quick BILL-2';
@@ -1086,7 +1084,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     ? `MASTER APP • ${shops.length}/${MAX_SHOPS}`
                     : (() => {
                         const cl = getShopCountryLabels(settings);
-                        const regVal = settings.crNumber || (cl.isBD ? '—' : '40977-09');
+                        const regVal = settings.crNumber || (cl.isBD ? '—' : '94103-1');
                         return `${cl.regShort}: ${regVal}`;
                       })()}
                 </span>
@@ -1228,21 +1226,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       key={item.id}
                       onClick={() => setCurrentTab(item.id)}
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer group ${
+                      className={`relative w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-bold transition-all duration-150 cursor-pointer group ${
                         isActive
                           ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 border border-blue-400/40'
                           : 'text-blue-200 hover:bg-blue-900/70 hover:text-white'
                       }`}
                     >
+                      {isActive && (
+                        <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-amber-300 rounded-r qb-active-pill" />
+                      )}
                       <div className="flex items-center gap-2 min-w-0">
                         <div
-                          className={`p-1 rounded-md ${
+                          className={`p-1 rounded-md transition-transform duration-150 group-hover:scale-105 ${
                             isActive ? 'bg-white/20 text-white' : 'bg-blue-900/50 text-blue-300 group-hover:text-white'
                           }`}
                         >
                           {item.icon}
                         </div>
-                        <span className="truncate text-[11.5px]">{label}</span>
+                        <span className="truncate text-[11.5px] transition-transform duration-150 group-hover:translate-x-0.5">{label}</span>
                       </div>
                     </button>
                   );
@@ -1262,21 +1263,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                             setOpenSidebarGroupId(null);
                             setCurrentTab(item.id);
                           }}
-                          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer group ${
+                          className={`relative w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-bold transition-all duration-150 cursor-pointer group ${
                             isActive
                               ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 border border-blue-400/40'
                               : 'text-blue-100 hover:bg-blue-900/70 hover:text-white'
                           }`}
                         >
+                          {isActive && (
+                            <span className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-amber-300 rounded-r qb-active-pill" />
+                          )}
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
-                              className={`p-1 rounded-md ${
+                              className={`p-1 rounded-md transition-transform duration-150 group-hover:scale-105 ${
                                 isActive ? 'bg-white/20 text-white' : 'bg-blue-900/60 text-blue-300 group-hover:text-white'
                               }`}
                             >
                               {item.icon}
                             </div>
-                            <span className="truncate text-[11.5px]">{label}</span>
+                            <span className="truncate text-[11.5px] transition-transform duration-150 group-hover:translate-x-0.5">{label}</span>
                           </div>
                         </button>
                       );
@@ -1320,36 +1324,40 @@ export const Navbar: React.FC<NavbarProps> = ({
                               <span className="text-[10px] font-mono text-blue-300 tabular-nums">
                                 {group.items.length}
                               </span>
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 text-blue-300 transition-transform duration-150 ${
-                                  isOpen ? 'rotate-180 text-amber-300' : ''
-                                }`}
-                              />
-                            </div>
-                          </button>
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 text-blue-300 transition-transform duration-200 ${
+                                    isOpen ? 'rotate-180 text-amber-300' : ''
+                                  }`}
+                                />
+                              </div>
+                            </button>
 
                           {isOpen && (
-                            <div className="ml-2 pl-2 border-l border-blue-700/70 space-y-1 py-1 animate-in fade-in slide-in-from-top-1 duration-150">
-                              {group.items.map((item) => {
+                            <div className="ml-2 pl-2 border-l border-blue-700/70 space-y-1 py-1 qb-submenu-panel">
+                              {group.items.map((item, idx) => {
                                 const isActive = isNavItemActive(item.id);
                                 const label = language === 'bn' ? item.labelBn : item.labelEn;
                                 return (
                                   <button
                                     key={item.id}
                                     type="button"
+                                    style={{ '--stagger-i': idx } as React.CSSProperties}
                                     onClick={() => {
                                       setCurrentTab(item.id);
                                       setOpenSidebarGroupId(null);
                                     }}
-                                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer group ${
+                                    className={`qb-submenu-item relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer group ${
                                       isActive
                                         ? 'bg-blue-600 text-white shadow-sm border border-blue-400/40'
                                         : 'text-blue-200 hover:bg-blue-900/80 hover:text-white'
                                     }`}
                                   >
+                                    {isActive && (
+                                      <span className="absolute left-0 top-1 bottom-1 w-1 bg-amber-300 rounded-r qb-active-pill" />
+                                    )}
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <span className="shrink-0">{item.icon}</span>
-                                      <span className="truncate text-[11px]">{label}</span>
+                                      <span className="shrink-0 transition-transform duration-150 group-hover:scale-105">{item.icon}</span>
+                                      <span className="truncate text-[11px] transition-transform duration-150 group-hover:translate-x-0.5">{label}</span>
                                     </div>
                                     {item.badge && (
                                       <span
@@ -1384,21 +1392,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                               setOpenSidebarGroupId(null);
                               setCurrentTab(item.id);
                             }}
-                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer group ${
+                            className={`relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 cursor-pointer group ${
                               isActive
                                 ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 border border-blue-400/40'
                                 : 'text-blue-200 hover:bg-blue-900/70 hover:text-white'
                             }`}
                           >
+                            {isActive && (
+                              <span className="absolute left-0 top-1 bottom-1 w-1 bg-amber-300 rounded-r qb-active-pill" />
+                            )}
                             <div className="flex items-center gap-2.5 min-w-0">
                               <div
-                                className={`p-1 rounded-md ${
+                                className={`p-1 rounded-md transition-transform duration-150 group-hover:scale-105 ${
                                   isActive ? 'bg-white/20 text-white' : 'bg-blue-900/50 text-blue-300 group-hover:text-white'
                                 }`}
                               >
                                 {item.icon}
                               </div>
-                              <span className="truncate text-[11.5px]">{label}</span>
+                              <span className="truncate text-[11.5px] transition-transform duration-150 group-hover:translate-x-0.5">{label}</span>
                             </div>
                           </button>
                         );
@@ -1554,19 +1565,20 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
             <span className="text-[10px] font-mono text-blue-300">{activeCompactGroup.items.length}</span>
           </div>
-          {activeCompactGroup.items.map((item) => {
+          {activeCompactGroup.items.map((item, idx) => {
             const isActive = isNavItemActive(item.id);
             const label = language === 'bn' ? item.labelBn : item.labelEn;
             return (
               <button
                 key={item.id}
                 type="button"
+                style={{ '--stagger-i': idx } as React.CSSProperties}
                 onClick={() => {
                   setCurrentTab(item.id);
                   setOpenSidebarGroupId(null);
                   setCompactFlyoutPos(null);
                 }}
-                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`qb-submenu-item w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer group ${
                   isActive
                     ? 'bg-blue-600 text-white'
                     : 'text-blue-200 hover:bg-blue-900 hover:text-white'
@@ -1574,7 +1586,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   {item.icon}
-                  <span className="truncate">{label}</span>
+                  <span className="truncate transition-transform duration-150 group-hover:translate-x-0.5">{label}</span>
                 </div>
                 {item.badge && (
                   <span className={`text-[9px] font-black px-1.5 py-0.2 rounded font-mono ${item.badgeColor || 'bg-blue-600 text-white'}`}>
@@ -1914,7 +1926,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Global Search Results Dropdown */}
               {showSearchResults && searchQuery.trim().length > 0 && (
-                <div className="fixed sm:absolute top-16 sm:top-full left-2 right-2 sm:left-0 sm:right-0 sm:min-w-[520px] mt-1.5 bg-white text-slate-900 rounded-2xl shadow-2xl border border-blue-200 overflow-hidden z-[90]">
+                <div className="fixed sm:absolute top-16 sm:top-full left-2 right-2 sm:left-0 sm:right-0 sm:min-w-[520px] mt-1.5 bg-white text-slate-900 rounded-2xl shadow-2xl border border-blue-200 overflow-hidden z-[90] animate-in fade-in slide-in-from-top-1 duration-150">
                   {/* Header */}
                   <div className="px-3.5 py-2.5 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-100 flex items-center justify-between gap-2 text-xs text-blue-900 font-bold">
                     <span className="truncate">
@@ -2335,7 +2347,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 {group.items.length}
                               </span>
                               <ChevronDown
-                                className={`w-4 h-4 text-blue-300 transition-transform duration-150 ${
+                                className={`w-4 h-4 text-blue-300 transition-transform duration-200 ${
                                   isOpen ? 'rotate-180 text-amber-300' : ''
                                 }`}
                               />
@@ -2343,20 +2355,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                           </button>
 
                           {isOpen && (
-                            <div className="ml-3 pl-2.5 border-l border-blue-700/70 space-y-1 py-1">
-                              {group.items.map((item) => {
+                            <div className="ml-3 pl-2.5 border-l border-blue-700/70 space-y-1 py-1 qb-submenu-panel">
+                              {group.items.map((item, idx) => {
                                 const isActive = isNavItemActive(item.id);
                                 const label = language === 'bn' ? item.labelBn : item.labelEn;
                                 return (
                                   <button
                                     key={item.id}
                                     type="button"
+                                    style={{ '--stagger-i': idx } as React.CSSProperties}
                                     onClick={() => {
                                       setCurrentTab(item.id);
                                       setOpenSidebarGroupId(null);
                                       setDrawerOpen(false);
                                     }}
-                                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                                    className={`qb-submenu-item w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer ${
                                       isActive
                                         ? 'bg-blue-600 text-white shadow-sm border border-blue-400/50'
                                         : 'text-blue-200 hover:bg-blue-900 hover:text-white'
@@ -2530,6 +2543,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         onChangeSyncMode={onChangeSyncMode}
         canChangeSyncMode={session?.roleType === 'super_admin'}
         onManualSyncNow={onManualSyncNow}
+        onPushMissingLocalToCloud={onPushMissingLocalToCloud}
         language={language}
         activeShop={activeShop}
       />

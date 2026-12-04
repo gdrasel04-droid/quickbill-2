@@ -984,7 +984,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
       }
 
       // Shop Name & Contact Details
-      const cleanShopName = sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase() || 'BULBUL PHONES AND ELECTRONICS';
+      const cleanShopName = sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase() || 'QUICK LINE PHONE ACCESSORIES';
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13.5);
       doc.setTextColor(255, 255, 255);
@@ -994,7 +994,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
       doc.setFontSize(8);
       doc.setTextColor(203, 213, 225);
       const shopDetailLine = [
-        settings.crNumber ? `CR: ${sanitizePdfText(settings.crNumber)}` : 'CR: 40977-09',
+        settings.crNumber ? `CR: ${sanitizePdfText(settings.crNumber)}` : 'CR: 94103-1',
         settings.vatAccountNumber ? `VAT TRN: ${sanitizePdfText(settings.vatAccountNumber)}` : '',
         settings.phone ? `Tel / WhatsApp: ${sanitizePdfText(settings.phone)}` : '',
         settings.email ? `Email: ${sanitizePdfText(settings.email)}` : '',
@@ -1319,7 +1319,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
       doc.setFontSize(7.5);
       doc.setTextColor(71, 85, 105);
       doc.text(`Supplier / Consignor Signature (${cleanSupplierName})`, 18, drawSigY + 4);
-      doc.text(`Authorized Shop Seal (${sanitizePdfText(settings.shopName || 'BULBUL PHONES') || 'BULBUL PHONES'})`, pageWidth - 18, drawSigY + 4, {
+      doc.text(`Authorized Shop Seal (${sanitizePdfText(settings.shopName || 'Quick Line Phone Accessories') || 'Quick Line Phone Accessories'})`, pageWidth - 18, drawSigY + 4, {
         align: 'right',
       });
 
@@ -1331,7 +1331,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
         doc.setFontSize(6.5);
         doc.setTextColor(148, 163, 184);
         doc.text(
-          `${sanitizePdfText(settings.shopName || 'BULBUL PHONES') || 'BULBUL PHONES'} | CR: ${sanitizePdfText(settings.crNumber || '40977-09')} | Consignment Statement for ${cleanSupplierName}`,
+          `${sanitizePdfText(settings.shopName || 'Quick Line Phone Accessories') || 'Quick Line Phone Accessories'} | CR: ${sanitizePdfText(settings.crNumber || '94103-1')} | Consignment Statement for ${cleanSupplierName}`,
           14,
           pageHeight - 6
         );
@@ -1492,7 +1492,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
       .join('\n');
 
     const msg =
-      `*${settings.shopName || 'BULBUL PHONES'}*\n` +
+      `*${settings.shopName || 'Quick Line Phone Accessories'}*\n` +
       `📋 *Consignment Statement — ${supplier.name}*\n` +
       `-----------------------------------\n` +
       `Total Received: ${supplier.totalReceivedQty} pcs\n` +
@@ -1543,7 +1543,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
 
     if (type === 'intake') {
       message = isBn
-        ? `*${settings.shopName || 'BULBUL PHONES'}* (CR: ${settings.crNumber || '40977-09'})\n` +
+        ? `*${settings.shopName || 'Quick Line Phone Accessories'}* (CR: ${settings.crNumber || '94103-1'})\n` +
           `📌 *কনসাইনমেন্ট গ্রহণ রসিদ / Consignment Intake Receipt*\n` +
           `-----------------------------------\n` +
           `ভাউচার নং: ${item.voucherNo}\n` +
@@ -1560,7 +1560,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
           (isAcc
             ? `পণ্য বিক্রি সম্পন্ন হলে বা ফেরত নিতে চাইলে রসিদটি সাথে রাখুন। ধন্যবাদ!`
             : `ফোন বিক্রি সম্পন্ন হলে বা নির্দিষ্ট সময়ের ভেতর অবিক্রীত থাকলে আপনাকে অবগত করা হবে। ধন্যবাদ!`)
-        : `*${settings.shopName || 'BULBUL PHONES'}* (CR: ${settings.crNumber || '40977-09'})\n` +
+        : `*${settings.shopName || 'Quick Line Phone Accessories'}* (CR: ${settings.crNumber || '94103-1'})\n` +
           `📌 *Consignment Intake Receipt*\n` +
           `-----------------------------------\n` +
           `Voucher No: ${item.voucherNo}\n` +
@@ -1576,7 +1576,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
           `Thank you for trusting us with your inventory!`;
     } else if (type === 'settlement') {
       message = isBn
-        ? `*${settings.shopName || 'BULBUL PHONES'}*\n` +
+        ? `*${settings.shopName || 'Quick Line Phone Accessories'}*\n` +
           `✅ *কনসাইনমেন্ট মূল্য পরিশোধ / Settlement Voucher*\n` +
           `-----------------------------------\n` +
           `ভাউচার নং: ${item.voucherNo}\n` +
@@ -1589,7 +1589,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
           `রেফারেন্স নং: ${item.settlementReceiptNo || 'N/A'}\n` +
           `-----------------------------------\n` +
           `সম্পূর্ণ হিসাব পরিশোধ সম্পন্ন হয়েছে। আপনার সাথে কাজ করে আনন্দিত!`
-        : `*${settings.shopName || 'BULBUL PHONES'}*\n` +
+        : `*${settings.shopName || 'Quick Line Phone Accessories'}*\n` +
           `✅ *Consignment Settlement Paid Confirmation*\n` +
           `-----------------------------------\n` +
           `Voucher: ${item.voucherNo}\n` +
@@ -1602,7 +1602,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
           `-----------------------------------\n` +
           `Account settled in full. Thank you!`;
     } else {
-      message = `*${settings.shopName || 'BULBUL PHONES'}*\n` +
+      message = `*${settings.shopName || 'Quick Line Phone Accessories'}*\n` +
         `📦 *Consignment Item Return Memo*\n` +
         `Voucher: ${item.voucherNo}\n` +
         `Item: ${itemSpec} (${codeLine})\n` +
@@ -4169,10 +4169,10 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
               {/* Shop Branding Header */}
               <div className="text-center border-b border-slate-200 pb-3 space-y-0.5">
                 <h1 className="text-base sm:text-lg font-black uppercase text-blue-900 tracking-tight">
-                  {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                  {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
                 </h1>
                 <div className="text-[11px] font-bold text-amber-700">
-                  CR: {settings.crNumber || '40977-09'}
+                  CR: {settings.crNumber || '94103-1'}
                 </div>
                 <div className="text-[10.5px] text-slate-500">
                   {settings.address || 'Shop #12, Building 45, Road 88, Block 604, Sitra, Kingdom of Bahrain'}
@@ -4368,7 +4368,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
                 </div>
                 <div className="border-t border-slate-300 pt-1">
                   <span className="text-slate-400 block font-normal">Authorized Shop Signature / Seal</span>
-                  <span className="font-bold text-slate-700">{settings.shopName || 'BULBUL PHONES'}</span>
+                  <span className="font-bold text-slate-700">{settings.shopName || 'Quick Line Phone Accessories'}</span>
                 </div>
               </div>
             </div>
@@ -4499,10 +4499,10 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
                   </div>
                   <div className="space-y-0.5">
                     <h1 className="text-base sm:text-lg font-black uppercase text-slate-900 tracking-tight">
-                      {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                      {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
                     </h1>
                     <div className="text-[11px] font-bold text-indigo-800">
-                      CR No: {settings.crNumber || '40977-09'}
+                      CR No: {settings.crNumber || '94103-1'}
                       {settings.vatAccountNumber ? ` • VAT TRN: ${settings.vatAccountNumber}` : ''}
                     </div>
                     {settings.address && (
@@ -4733,7 +4733,7 @@ export const ConsignmentView: React.FC<ConsignmentViewProps> = ({
                 </div>
                 <div className="border-t border-slate-300 pt-1">
                   <span className="text-slate-400 block font-normal">Authorized Shop Seal</span>
-                  <span className="font-bold text-slate-700">{settings.shopName || 'BULBUL PHONES'}</span>
+                  <span className="font-bold text-slate-700">{settings.shopName || 'Quick Line Phone Accessories'}</span>
                 </div>
               </div>
             </div>

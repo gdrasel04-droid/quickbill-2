@@ -1165,7 +1165,7 @@ export const ItemHistoryView: React.FC<ItemHistoryViewProps> = ({
       sheets: [
         {
           name: 'Item Summary',
-          title: `${settings.shopName || 'BULBUL PHONES'} - Item History & Stock Report`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Item History & Stock Report`,
           subtitle: `${entry.name} | Brand: ${entry.brand || '-'} | Category: ${entry.category || '-'} | Barcode: ${entry.barcode || '-'}`,
           headers: ['Metric', 'Value'],
           rows: [
@@ -1271,7 +1271,7 @@ export const ItemHistoryView: React.FC<ItemHistoryViewProps> = ({
       }
 
       const textStartX = logoDataUrl ? 38 : 12;
-      const cleanShopName = sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase() || 'BULBUL PHONES AND ELECTRONICS';
+      const cleanShopName = sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase() || 'QUICK LINE PHONE ACCESSORIES';
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(14);
       doc.setFont('helvetica', 'bold');
@@ -1281,7 +1281,7 @@ export const ItemHistoryView: React.FC<ItemHistoryViewProps> = ({
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(203, 213, 225);
       doc.text(
-        `CR: ${sanitizePdfText(settings.crNumber || '40977-09')}${settings.vatAccountNumber ? ` | VAT TRN: ${sanitizePdfText(settings.vatAccountNumber)}` : ''} | Tel: ${sanitizePdfText(settings.phone || '')}`,
+        `CR: ${sanitizePdfText(settings.crNumber || '94103-1')}${settings.vatAccountNumber ? ` | VAT TRN: ${sanitizePdfText(settings.vatAccountNumber)}` : ''} | Tel: ${sanitizePdfText(settings.phone || '')}`,
         textStartX,
         17.5
       );
@@ -1810,10 +1810,10 @@ export const ItemHistoryView: React.FC<ItemHistoryViewProps> = ({
                   />
                   <div>
                     <h1 className="text-base font-black uppercase text-slate-900">
-                      {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                      {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
                     </h1>
                     <p className="text-[11px] text-slate-600">
-                      CR: {settings.crNumber || '40977-09'}
+                      CR: {settings.crNumber || '94103-1'}
                       {settings.vatAccountNumber ? ` • VAT TRN: ${settings.vatAccountNumber}` : ''} • Tel: {settings.phone}
                     </p>
                     {settings.address && <p className="text-[10px] text-slate-500">{settings.address}</p>}

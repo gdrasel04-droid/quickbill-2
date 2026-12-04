@@ -640,7 +640,7 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
     if (shop.id === DEFAULT_MAIN_SHOP_ID || shop.isDefaultRootShop) {
       await rsAlert(
         isBn
-          ? 'মূল দোকান (Shop 1 - Bulbul Phones) ডিলিট করা যাবে না, কারণ এতে আপনার মূল লাইভ রেকর্ড সংরক্ষিত আছে।'
+          ? 'মূল দোকান (Primary Shop 1 / S1) ডিলিট করা যাবে না, কারণ এতে আপনার মূল লাইভ রেকর্ড সংরক্ষিত আছে।'
           : 'Primary Shop 1 cannot be deleted because it holds the primary live shop database.'
       );
       return;
@@ -747,7 +747,7 @@ export const SuperAdminShopsView: React.FC<SuperAdminShopsViewProps> = ({
               </h1>
               <p className="text-xs sm:text-sm text-blue-200 max-w-2xl">
                 {isBn
-                  ? 'এটি আপনার মূল Quick BILL-2 সুপার অ্যাডমিন প্যানেল। S1 (Bulbul Phones) সহ সব দোকান আলাদা স্লটে রাখা হয়েছে — যেকোনো দোকানে প্রবেশ করতে নিচের কার্ড থেকে বাটনে চাপ দিন।'
+                  ? 'এটি আপনার মূল Quick BILL-2 সুপার অ্যাডমিন প্যানেল। S1 (Primary Shop) সহ সব দোকান আলাদা স্লটে রাখা হয়েছে — যেকোনো দোকানে প্রবেশ করতে নিচের কার্ড থেকে বাটনে চাপ দিন।'
                   : `Welcome to Quick BILL-2 Master Console. All ${MAX_SHOPS} shops (including S1) are completely separate workspaces — click any shop below to manage its isolated workspace.`}
               </p>
             </div>

@@ -445,7 +445,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    doc.text(clean(settings.shopName || 'BULBUL PHONES & ELECTRONICS'), 14, 10);
+    doc.text(clean(settings.shopName || 'QUICK LINE PHONE ACCESSORIES'), 14, 10);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     const countryLabels = getShopCountryLabels(settings);
@@ -515,7 +515,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
     exportWorkbookToExcel(`Profit-And-Loss-${pnlStartDate || 'all'}-to-${pnlEndDate || 'today'}`, [
       {
         name: 'Profit & Loss',
-        title: `${settings.shopName || 'BULBUL PHONES'} - Profit & Loss Statement`,
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Profit & Loss Statement`,
         subtitle: `Period: ${pnlStartDate || 'All'} to ${pnlEndDate || 'Today'}`,
         headers: ['Particulars', `Revenue (${currency})`, `FIFO COGS / Expense (${currency})`, `Net / Gross Profit (${currency})`],
         rows: [
@@ -604,7 +604,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
     exportWorkbookToExcel(`Balance-Sheet-${balanceSheet.asOfDate}`, [
       {
         name: 'Balance Sheet',
-        title: `${settings.shopName || 'BULBUL PHONES'} - Balance Sheet`,
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Balance Sheet`,
         subtitle: `As Of Date: ${balanceSheet.asOfDate}`,
         headers: ['Section', 'Account / Line Item', `Amount (${currency})`],
         rows: [
@@ -676,7 +676,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
     exportWorkbookToExcel(`Day-Book-${dbStartDate || 'all'}-to-${dbEndDate || 'today'}`, [
       {
         name: 'Day Book',
-        title: `${settings.shopName || 'BULBUL PHONES'} - Chronological Day Book`,
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Chronological Day Book`,
         subtitle: `Period: ${dbStartDate || 'All'} to ${dbEndDate || 'Today'}`,
         headers: [
           'Date',
@@ -750,7 +750,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
       [
         {
           name: 'Party Statement',
-          title: `${settings.shopName || 'BULBUL PHONES'} - Party Ledger Statement`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Party Ledger Statement`,
           subtitle: `${partyLedger.party.partyType.toUpperCase()}: ${partyLedger.party.name} (${partyLedger.party.phone || '-'}) | Closing: ${partyLedger.closingBalance.toFixed(3)} ${currency}`,
           headers: ['Date', 'Voucher #', 'Type', 'Description', 'Payment Method', `Debit (${currency})`, `Credit (${currency})`, `Running Balance (${currency})`, 'Status'],
           rows: partyLedger.lines.map((l) => [

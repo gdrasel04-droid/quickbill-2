@@ -149,6 +149,10 @@ function buildSettingsFormState(settings: ShopSettings, language: Language): Sho
     thermalLogoMonochrome: settings.thermalLogoMonochrome !== false,
     thermalLogoInvert: settings.thermalLogoInvert === true,
     thermalQrDarkness: typeof settings.thermalQrDarkness === 'number' ? settings.thermalQrDarkness : 165,
+    thermalExtraEndLines:
+      typeof settings.thermalExtraEndLines === 'number' && !isNaN(settings.thermalExtraEndLines)
+        ? Math.max(0, Math.min(20, Math.round(settings.thermalExtraEndLines)))
+        : 0,
   };
 }
 
@@ -3067,6 +3071,104 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                   </div>
                 </div>
 
+                {/* 2C. Extra Feed Lines Before Auto-Cut */}
+                <div className="bg-amber-50/70 p-4 rounded-xl border border-amber-200/90 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                      <Printer className="w-4 h-4 text-amber-700" />
+                      <span>
+                        {isBn
+                          ? 'রসিদের নিচে অতিরিক্ত ফাঁকা লাইন (Extra lines at the end)'
+                          : 'Extra lines at the end (before Auto-Cut)'}
+                      </span>
+                    </label>
+                    <span className="text-[11px] font-black text-amber-900 bg-white px-2.5 py-0.5 rounded-md border border-amber-300 font-mono">
+                      {formData.thermalExtraEndLines ?? 0}{' '}
+                      {(formData.thermalExtraEndLines ?? 0) === 1 ? 'line' : 'lines'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-900 leading-relaxed">
+                    {isBn
+                      ? 'প্রিন্ট শেষে প্রিন্টার Auto-Cut করার আগে রসিদের নিচে কত লাইন ফাঁকা জায়গা ছাড়বে তা লিখুন। যেমন: 1 দিলে নিচে 1 লাইন স্পেস রেখে কাটবে, 2 দিলে 2 লাইন স্পেস রাখবে (0 থেকে 20 পর্যন্ত)।'
+                      : 'Set how many blank lines to feed at the bottom of thermal receipts & repair tickets before the printer auto-cuts (e.g. 1 = 1 line space, 2 = 2 lines space). Range: 0 to 20.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <div className="inline-flex items-center rounded-xl border border-amber-300 bg-white overflow-hidden shadow-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormData((prev) => ({
+                            ...prev,
+                            thermalExtraEndLines: Math.max(0, (prev.thermalExtraEndLines ?? 0) - 1),
+                          }));
+                          setPreviewTab('thermal');
+                        }}
+                        className="min-w-[36px] min-h-[36px] flex items-center justify-center hover:bg-amber-50 text-slate-800 border-r border-amber-200 cursor-pointer"
+                        aria-label="Decrease extra lines"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        step={1}
+                        value={formData.thermalExtraEndLines ?? 0}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          const clamped = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(20, parsed));
+                          setFormData((prev) => ({
+                            ...prev,
+                            thermalExtraEndLines: clamped,
+                          }));
+                          setPreviewTab('thermal');
+                        }}
+                        className="w-16 text-center text-xs font-black font-mono text-slate-900 py-2 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormData((prev) => ({
+                            ...prev,
+                            thermalExtraEndLines: Math.min(20, (prev.thermalExtraEndLines ?? 0) + 1),
+                          }));
+                          setPreviewTab('thermal');
+                        }}
+                        className="min-w-[36px] min-h-[36px] flex items-center justify-center hover:bg-amber-50 text-slate-800 border-l border-amber-200 cursor-pointer"
+                        aria-label="Increase extra lines"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[0, 1, 2, 3, 5].map((presetVal) => {
+                        const isPresetActive = (formData.thermalExtraEndLines ?? 0) === presetVal;
+                        return (
+                          <button
+                            key={presetVal}
+                            type="button"
+                            onClick={() => {
+                              setFormData((prev) => ({
+                                ...prev,
+                                thermalExtraEndLines: presetVal,
+                              }));
+                              setPreviewTab('thermal');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                              isPresetActive
+                                ? 'bg-amber-700 text-white border-amber-800 shadow-xs'
+                                : 'bg-white text-slate-700 border-amber-200 hover:bg-amber-100/70'
+                            }`}
+                          >
+                            {presetVal === 0 ? (isBn ? '0 (বন্ধ)' : '0 (Off)') : `${presetVal} ${presetVal === 1 ? 'Line' : 'Lines'}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
                 {/* 3. A4 Invoice Default Print Color Mode (Color vs B&W) */}
                 <div className="bg-blue-50/70 p-4 rounded-xl border border-blue-200/80 space-y-3">
                   <div className="flex items-center justify-between">
@@ -3206,7 +3308,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                     type="text"
                     value={formData.invoiceFooterNote || ''}
                     onChange={(e) => setFormData({ ...formData, invoiceFooterNote: e.target.value })}
-                    placeholder={isBn ? 'যেমন: আমাদের সাথে কেনাকাটা করার জন্য ধন্যবাদ' : 'e.g. THANK YOU FOR YOUR BUSINESS • BULBUL PHONES'}
+                    placeholder={isBn ? 'যেমন: আমাদের সাথে কেনাকাটা করার জন্য ধন্যবাদ' : 'e.g. THANK YOU FOR YOUR BUSINESS • QUICK LINE'}
                     className="w-full text-xs rounded-xl border border-slate-300 px-3.5 py-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-900 font-mono shadow-xs"
                   />
                 </div>
@@ -3349,8 +3451,8 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                         <QrCode className="w-4 h-4 text-emerald-700" />
                         <span className="text-xs font-black text-emerald-950">
                           {isBn
-                            ? 'WhatsApp ব্যাকএন্ড QR লগইন (কোনো API ছাড়া)'
-                            : 'WhatsApp Backend QR Login (No API Required)'}
+                            ? 'WhatsApp ব্যাকএন্ড QR লগইন (Smart Connection)'
+                            : 'WhatsApp Backend QR Login (Smart Connection)'}
                         </span>
                         <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 border border-indigo-200">
                           <ShieldCheck className="w-3 h-3" />
@@ -3753,7 +3855,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
 
                   {/* Core Standard Message Card (Super Admin Editable) */}
                   {(() => {
-                    const previewShopName = formData.shopName || 'Bulbul Phones & Electronics';
+                    const previewShopName = formData.shopName || 'Quick Line Phone Accessories';
                     const previewCurrency = formData.currency || 'BHD';
                     const sampleDecimals = getCurrencyDecimals(previewCurrency);
                     const sampleAmt = `15.${'0'.repeat(sampleDecimals)} ${previewCurrency}`;
@@ -3942,7 +4044,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                             rows={2}
                             value={formData.whatsappFooter || ''}
                             onChange={(e) => setFormData({ ...formData, whatsappFooter: e.target.value })}
-                            placeholder="e.g. For inquiries or warranty claims, call our hotline: +973 33782356"
+                            placeholder="e.g. For inquiries or warranty claims, call our hotline: +973 3xxxxxxx"
                             className="w-full text-xs p-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
                           />
                         </div>
@@ -4318,6 +4420,20 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       <span className="text-[7px] mt-0.5">
                         {countryLabels.taxMini}: {formData.vatAccountNumber || '—'}
                       </span>
+                    </div>
+                  )}
+
+                  {/* Extra End Feed Lines Preview */}
+                  {(formData.thermalExtraEndLines ?? 0) > 0 && (
+                    <div className="mt-1 pt-1 border-t border-dotted border-amber-400/80 text-center">
+                      {Array.from({ length: Math.min(20, formData.thermalExtraEndLines ?? 0) }).map((_, lineIdx) => (
+                        <div key={lineIdx} className="h-[11px] leading-[11px] text-[7px] text-amber-500/70 font-mono">
+                          · feed line {lineIdx + 1} ·
+                        </div>
+                      ))}
+                      <div className="border-t border-dashed border-rose-400 text-[7px] font-bold text-rose-500 pt-0.5 tracking-wider uppercase">
+                        ✂ auto-cut here ({formData.thermalExtraEndLines} extra {(formData.thermalExtraEndLines ?? 0) === 1 ? 'line' : 'lines'})
+                      </div>
                     </div>
                   )}
                 </div>

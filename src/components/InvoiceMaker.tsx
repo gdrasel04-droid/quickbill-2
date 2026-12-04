@@ -1631,7 +1631,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                     type="text"
                     value={editCustomerPhone}
                     onChange={(e) => setEditCustomerPhone(e.target.value)}
-                    placeholder="e.g. +973 33782356"
+                    placeholder="e.g. +973 3xxxxxxx"
                     className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500 font-mono font-bold text-slate-900"
                   />
                 </div>

@@ -694,7 +694,7 @@ export const WarrantyLookupView: React.FC<WarrantyLookupViewProps> = ({
               ${logoHtml}
               <div>
                 <div class="title">${escapeHtmlSafe(settings.shopName)}</div>
-                <div class="subtitle">CR: ${escapeHtmlSafe(settings.crNumber || '40977-09')} • Phone: ${escapeHtmlSafe(settings.phone)}</div>
+                <div class="subtitle">CR: ${escapeHtmlSafe(settings.crNumber || '94103-1')} • Phone: ${escapeHtmlSafe(settings.phone)}</div>
                 <div class="subtitle">${escapeHtmlSafe(settings.address || 'Sitra, Kingdom of Bahrain')}</div>
               </div>
             </div>
@@ -1501,7 +1501,7 @@ export const WarrantyLookupView: React.FC<WarrantyLookupViewProps> = ({
                   <div>
                     <h2 className="text-base font-black text-slate-900">{settings.shopName}</h2>
                     <p className="text-[11px] text-slate-500 font-medium">
-                      CR: {settings.crNumber || '40977-09'} • Sitra, Bahrain 🇧🇭
+                      CR: {settings.crNumber || '94103-1'} • Sitra, Bahrain 🇧🇭
                     </p>
                     <p className="text-[11px] text-blue-700 font-semibold">Phone: {settings.phone}</p>
                   </div>

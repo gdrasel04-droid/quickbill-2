@@ -1087,7 +1087,7 @@ export const Reports: React.FC<ReportsProps> = ({
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
-    doc.text(sanitizePdfText(settings.shopName || 'BULBUL PHONES').toUpperCase(), 14, 11);
+    doc.text(sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase(), 14, 11);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.text(`Financial Profit & Sales Report — ${periodLabel} | Filter: ${activeCategoryDef.label}`, 14, 18);
@@ -1165,7 +1165,7 @@ export const Reports: React.FC<ReportsProps> = ({
       sheets: [
         {
           name: 'Summary & Categories',
-          title: `${settings.shopName || 'BULBUL PHONES'} - Financial Profit & Sales Report`,
+          title: `${settings.shopName || 'Quick Line Phone Accessories'} - Financial Profit & Sales Report`,
           subtitle: `Period: ${periodLabel} | Category Filter: ${activeCategoryDef.label}`,
           headers: ['Category', 'Tx Count', `Total Sales (${cur})`, ...(canViewProfitCost ? [`Gross Profit (${cur})`] : [])],
           rows: catRows,
@@ -1257,17 +1257,17 @@ export const Reports: React.FC<ReportsProps> = ({
             />
             <div>
               <h1 className="text-xl font-black uppercase tracking-tight text-slate-900">
-                {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
               </h1>
               <p className="text-xs font-bold text-blue-900">
-                CR NUMBER: {settings.crNumber || '40977-09'}
+                CR NUMBER: {settings.crNumber || '94103-1'}
               </p>
               <p className="text-[10px] text-slate-600">
                 {settings.address ||
-                  'SHOP 1979A, AIN ABDAN ROAD 846, Block 608 WADIYAN _ SITRA, KINGDOM OF BAHRAIN'}
+                  'Sitra Wadiyan BLOCK:608-ROAD:821-Building:A720, Kingdom of Bahrain'}
               </p>
               <p className="text-[10px] text-slate-600">
-                Phone / WhatsApp: {settings.phone || '+973 33782356'} | Email: {settings.email || 'bulbulphones@gmail.com'}
+                Phone / WhatsApp: {settings.phone || '34392298'} | Email: {settings.email || 'quicklinephone@gmail.com'}
               </p>
             </div>
           </div>

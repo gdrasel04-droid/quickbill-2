@@ -11,7 +11,7 @@ import {
   ChevronDown,
   X,
   UserCheck,
-  Store,
+  Landmark,
   Printer,
   MessageSquare,
   Smartphone,
@@ -59,10 +59,10 @@ const PLATFORM_FEATURES = [
       'Run smoothly on Android, iPhone, tablet PWA, web browsers, and the Windows Desktop app with real-time cloud sync everywhere.',
   },
   {
-    icon: Store,
-    title: 'Multi-Branch Cloud Isolation',
+    icon: Landmark,
+    title: 'Live Cash, Bank & Auto Accounting',
     detail:
-      'Manage multiple shops from one master account with isolated stock, invoices, cash drawers, and branch profit reports.',
+      'Track cash drawers, multiple bank accounts, customer due books, PDC cheques, daily expenses, and instant Profit & Loss or Balance Sheet reports.',
   },
   {
     icon: Warehouse,
@@ -489,7 +489,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                       Quick BILL-2 POS
                     </h1>
                     <p className="text-xs sm:text-sm text-slate-400 font-medium">
-                      Multi-Shop Cloud Billing, Inventory &amp; Automated WhatsApp Suite
+                      Smart Cloud POS Billing, Inventory &amp; Automated WhatsApp Suite
                     </p>
                   </div>
                 </div>
@@ -525,7 +525,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                     ·
                   </span>
                   <span className="text-slate-400 text-xs tabular-nums">
-                    {shops.length} active {shops.length === 1 ? 'branch' : 'branches'} connected
+                    Cloud Vault &amp; Offline Sync Ready
                   </span>
                 </motion.div>
               </div>
@@ -537,7 +537,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                     Everything Built Into Your Store Operations
                   </h2>
                   <span className="text-xs text-slate-500 font-medium hidden sm:inline">
-                    Built for speed &amp; multi-branch control
+                    Built for speed &amp; complete store control
                   </span>
                 </div>
 
@@ -615,7 +615,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 flex items-center justify-center gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Protected Multi-Shop Workspace Access</span>
+                    <span>Protected Cloud Workspace Access</span>
                   </p>
                 </div>
 
@@ -858,7 +858,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                 {/* Role Access & Animated Mobile-Visible Studio Credit */}
                 <div className="mt-5 pt-4 border-t border-slate-800/80 text-center space-y-1">
                   <p className="text-[11px] text-slate-400">
-                    PC &amp; Mobile POS · Role-Isolated Branch Access
+                    PC &amp; Mobile POS · Role-Protected Store Access
                   </p>
                   <p className="text-[11px] text-slate-400">
                     Crafted by{' '}

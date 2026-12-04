@@ -68,19 +68,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   });
   const isBahrainMainFallback = isMainShop && !countryLabels.isBD;
 
-  const shopName = settings.shopName || activeShop?.shopName || (isBahrainMainFallback ? 'BULBUL PHONES AND ELECTRONICS' : 'Cloud Shop POS');
-  const crNumber = settings.crNumber || activeShop?.crNumber || (isBahrainMainFallback ? '40977-09' : '');
+  const shopName = settings.shopName || activeShop?.shopName || (isBahrainMainFallback ? 'Quick Line Phone Accessories' : 'Cloud Shop POS');
+  const crNumber = settings.crNumber || activeShop?.crNumber || (isBahrainMainFallback ? '94103-1' : '');
   const tinNumber = settings.tinNumber || activeShop?.tinNumber || '';
-  const phone = settings.phone || activeShop?.phone || (isBahrainMainFallback ? '+973 33782356' : '');
+  const phone = settings.phone || activeShop?.phone || (isBahrainMainFallback ? '34392298' : '');
   const address =
     settings.address ||
     activeShop?.address ||
     (isBahrainMainFallback
-      ? 'SHOP 1979A, AIN ABDAN ROAD 846, Block 608 WADIYAN _ SITRA, KINGDOM OF BAHRAIN 🇧🇭'
+      ? 'Sitra Wadiyan BLOCK:608-ROAD:821-Building:A720'
       : countryLabels.defaultAddress);
-  const email = settings.email || activeShop?.ownerEmail || (isBahrainMainFallback ? 'bulbulphones@gmail.com' : '');
+  const email = settings.email || activeShop?.ownerEmail || (isBahrainMainFallback ? 'quicklinephone@gmail.com' : '');
   const isVat = settings.enableVat === true;
-  const vatTrn = settings.vatAccountNumber || activeShop?.vatAccountNumber || (isBahrainMainFallback ? '200004097700002' : '');
+  const vatTrn = settings.vatAccountNumber || activeShop?.vatAccountNumber || '';
   const logoUrl = settings.logoUrl || '/quick-bill-logo.png';
   const remainingDays = activeShop ? getShopRemainingDays(activeShop) : null;
   const isLicenseExpired = activeShop ? isShopLicenseExpired(activeShop) : false;

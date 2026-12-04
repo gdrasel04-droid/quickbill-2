@@ -742,7 +742,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(sanitizePdfText(settings.shopName || 'BULBUL PHONES AND ELECTRONICS').toUpperCase(), headerTextX, 11.8);
+    doc.text(sanitizePdfText(settings.shopName || 'QUICK LINE PHONE ACCESSORIES').toUpperCase(), headerTextX, 11.8);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.8);
@@ -760,7 +760,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.6);
     doc.setTextColor(30, 41, 59);
-    const regLine = `${countryLabels.regShort}: ${sanitizePdfText(settings.crNumber || (countryLabels.isBD ? 'N/A' : '40977-09'))}   •   ${countryLabels.taxShort}: ${sanitizePdfText(
+    const regLine = `${countryLabels.regShort}: ${sanitizePdfText(settings.crNumber || (countryLabels.isBD ? 'N/A' : '94103-1'))}   •   ${countryLabels.taxShort}: ${sanitizePdfText(
       settings.vatAccountNumber || 'N/A'
     )}`;
     doc.text(regLine, margin, 25.8);
@@ -1231,7 +1231,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
       triggerBlobDownload(blob, filename);
 
       const lines = [
-        `*${(settings.shopName || 'BULBUL PHONES').trim()}*`,
+        `*${(settings.shopName || 'Quick Line Phone Accessories').trim()}*`,
         `📊 *Sales Invoices Detailed Report*`,
         `📅 Period: ${periodLabel}`,
         `🧾 Total Invoices: ${summaryTotals.invoiceCount} (${summaryTotals.totalItemsCount} items)`,
@@ -1683,7 +1683,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                     />
                     <div>
                       <h2 className="text-lg font-black text-slate-900 uppercase tracking-tight leading-tight">
-                        {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                        {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
                       </h2>
                       <p className="text-xs text-slate-500 font-medium">
                         Retail POS Sales &amp; Invoices Accounting Ledger
@@ -1700,7 +1700,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                       .join(' · ')}
                   </p>
                   <p className="text-[11px] font-bold text-slate-800">
-                    {getShopCountryLabels(settings).regShort}: {settings.crNumber || (getShopCountryLabels(settings).isBD ? 'N/A' : '40977-09')} &nbsp;•&nbsp; {getShopCountryLabels(settings).taxShort}:{' '}
+                    {getShopCountryLabels(settings).regShort}: {settings.crNumber || (getShopCountryLabels(settings).isBD ? 'N/A' : '94103-1')} &nbsp;•&nbsp; {getShopCountryLabels(settings).taxShort}:{' '}
                     {settings.vatAccountNumber || 'N/A'}
                   </p>
                 </div>
@@ -1976,7 +1976,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
               />
               <div>
                 <h2 className="text-base font-black uppercase text-slate-900">
-                  {settings.shopName || 'BULBUL PHONES AND ELECTRONICS'}
+                  {settings.shopName || 'QUICK LINE PHONE ACCESSORIES'}
                 </h2>
                 <p className="text-[10px] text-slate-500">
                   Retail POS Sales &amp; Invoices Accounting Ledger
@@ -1989,7 +1989,7 @@ export const DetailedInvoicesPdfModal: React.FC<DetailedInvoicesPdfModalProps> =
                 .join(' · ')}
             </p>
             <p className="text-[9.5px] font-bold text-slate-800">
-              {getShopCountryLabels(settings).regShort}: {settings.crNumber || (getShopCountryLabels(settings).isBD ? 'N/A' : '40977-09')} • {getShopCountryLabels(settings).taxShort}: {settings.vatAccountNumber || 'N/A'}
+              {getShopCountryLabels(settings).regShort}: {settings.crNumber || (getShopCountryLabels(settings).isBD ? 'N/A' : '94103-1')} • {getShopCountryLabels(settings).taxShort}: {settings.vatAccountNumber || 'N/A'}
             </p>
           </div>
           <div className="text-right space-y-0.5">
