@@ -33,7 +33,7 @@ export function buildA4InvoiceDocument(
   const qrSize = Math.max(44, Math.min(72, Number(settings.paymentQrSizePx) || 64));
   const hasPaymentQr = Boolean(b.paymentQrUrl);
   const showVatQr = shouldShowVatQr(settings, invoice);
-  const vatQrDataUrl = showVatQr ? generateVatQrPngDataUrl(invoice, settings, 5) : '';
+  const vatQrDataUrl = showVatQr ? generateVatQrPngDataUrl(invoice, settings, 8) : '';
 
   const invoiceBadgeLabel = b.showVat
     ? b.countryLabels.isBD
@@ -173,7 +173,7 @@ export function buildA4InvoiceDocument(
     .qr-card { border: 1px solid ${palette.tableBorder}; border-radius: 9px; padding: 10px 12px; background: #ffffff; display: flex; flex-direction: column; justify-content: space-between; }
     .qr-title { font-size: 8.5px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 6px; }
     .qr-body { display: flex; align-items: center; gap: 10px; }
-    .qr-img { width: 96px; height: 96px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px; image-rendering: pixelated; flex-shrink: 0; }
+    .qr-img { width: 98px; height: 98px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px; image-rendering: pixelated; image-rendering: crisp-edges; flex-shrink: 0; }
     .qr-details { font-size: 9px; color: #475569; line-height: 1.45; min-width: 0; }
     .qr-details strong { display: block; font-family: monospace; color: #0f172a; font-size: 9.5px; }
     .qr-legal { border-top: 1px solid #e2e8f0; margin-top: 8px; padding-top: 5px; font-size: 8.5px; color: #64748b; }

@@ -4399,7 +4399,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                       <span className="text-[7.5px] font-black uppercase mb-1">
                         INVOICE QR • SCAN TO VERIFY
                       </span>
-                      <div style={{ filter: previewDarkness.qrFilterCss }}>
+                      <div className="bg-white p-1 rounded">
                         <VatQrCodeView
                           invoice={{
                             id: 'INV-2026-0042',
@@ -4416,7 +4416,7 @@ export const ShopSettingsView: React.FC<ShopSettingsViewProps> = ({
                           }}
                           settings={formData}
                           shopId={effectiveShopId}
-                          size={96}
+                          size={100}
                         />
                       </div>
                       <span className="text-[7px] mt-0.5">

@@ -655,10 +655,10 @@ export const buildThermalReceiptDocument = (
     is58 ? 22 : 26
   );
 
-  // Generate real VAT verification QR code when VAT is enabled (or invoice carries tax)
+  // Generate crisp vector VAT verification QR code when VAT is enabled (or invoice carries tax)
   const showVatQr = shouldShowVatQr(settings, invoice);
   const vatQrHtml = showVatQr
-    ? generateVatQrPrintHtml(invoice, settings, is58 ? 120 : 136)
+    ? generateVatQrPrintHtml(invoice, settings, is58 ? 118 : 132)
     : '';
 
   // Address lines formatted cleanly
@@ -1182,8 +1182,8 @@ export const buildThermalReceiptDocument = (
 
         /* VAT Verification QR Code */
         .vat-qr-box {
-          margin-top: 5px;
-          padding-top: 5px;
+          margin-top: 4px;
+          padding: 4px 2px 2px;
           border-top: ${darkness.dashedBorderPx}px dashed ${darkness.textColorHex};
           text-align: center;
           width: 100%;
@@ -1195,21 +1195,24 @@ export const buildThermalReceiptDocument = (
           font-weight: ${darkness.subTextWeight};
           text-transform: uppercase;
           letter-spacing: 0.3px;
-          margin-bottom: 3px;
+          margin-bottom: 2px;
         }
 
         .vat-qr-box svg,
         .vat-qr-box img.vat-qr-img {
           display: block;
           margin: 0 auto;
-          width: ${is58 ? '120px' : '136px'} !important;
-          height: ${is58 ? '120px' : '136px'} !important;
+          width: ${is58 ? '118px' : '132px'} !important;
+          height: ${is58 ? '118px' : '132px'} !important;
           background: #ffffff !important;
           border: none !important;
           padding: 0 !important;
+          filter: none !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+          shape-rendering: crispEdges;
           image-rendering: pixelated;
           image-rendering: crisp-edges;
-          filter: ${darkness.qrFilterCss};
         }
 
         .vat-qr-sub {

@@ -3138,7 +3138,7 @@ export const InvoiceMaker: React.FC<InvoiceMakerProps> = ({
                       invoice={currentInvoice}
                       settings={settings}
                       shopId={getActiveStorageShopId() || DEFAULT_MAIN_SHOP_ID}
-                      size={printFormat === 'thermal-58' ? 120 : 136}
+                      size={printFormat === 'thermal-58' ? 118 : 132}
                     />
                     <span className="text-[8.5px] font-bold mt-1">
                       {vatTrn ? `${countryLabels.taxMini}: ${vatTrn} • ` : ''}{invoice.id}
