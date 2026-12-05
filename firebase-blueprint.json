@@ -697,9 +697,26 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "shopName"]
+    },
+    "UserAccessRecord": {
+      "title": "UserAccessRecord",
+      "description": "Email-keyed authorization index binding an authenticated user email to their assigned shopId, roleType, and active status",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "roleType": { "type": "string", "enum": ["shop_admin", "shop_staff"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email", "shopId", "roleType", "status"]
     }
   },
   "firestore": {
+    "/userAccess/{emailKey}": {
+      "schema": "UserAccessRecord",
+      "description": "Email-keyed shop authorization index enforced by Firestore security rules"
+    },
     "/shopTenants/{shopId}": {
       "schema": "ShopTenant",
       "description": "Registry of up to 10 isolated shops"

@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     // Global Helper Primitives
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128;
@@ -15,6 +15,74 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    // Auth & Multi-Tenant Isolation Helpers
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.uid != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function hasAuthEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSuperAdmin() {
+      return hasAuthEmail() && authEmail() == 'quickbill202@gmail.com';
+    }
+
+    function accessRegistryActive() {
+      return exists(/databases/$(database)/documents/globalConfig/access_registry_ready);
+    }
+
+    function hasActiveUserAccessDoc() {
+      return hasAuthEmail()
+        && exists(/databases/$(database)/documents/userAccess/$(authEmail()))
+        && get(/databases/$(database)/documents/userAccess/$(authEmail())).data.status == 'active';
+    }
+
+    function userAccessDoc() {
+      return get(/databases/$(database)/documents/userAccess/$(authEmail())).data;
+    }
+
+    function canAccessMainShop() {
+      return isSuperAdmin()
+        || (isSignedIn() && (
+             accessRegistryActive()
+               ? (hasActiveUserAccessDoc() && userAccessDoc().shopId == 'bulbul_main')
+               : true
+           ));
+    }
+
+    function canAccessTenantShop(shopId) {
+      return isValidId(shopId) && (
+        isSuperAdmin()
+        || (isSignedIn() && (
+             accessRegistryActive()
+               ? (hasActiveUserAccessDoc() && userAccessDoc().shopId == shopId)
+               : true
+           ))
+      );
+    }
+
+    function canAccessShopOrMain(shopId) {
+      return isValidId(shopId) && (shopId == 'bulbul_main' ? canAccessMainShop() : canAccessTenantShop(shopId));
+    }
+
+    function canManageShopStaff(targetShopId) {
+      return isSuperAdmin()
+        || (hasAuthEmail() && (
+             accessRegistryActive()
+               ? (hasActiveUserAccessDoc() && userAccessDoc().roleType == 'shop_admin' && userAccessDoc().shopId == targetShopId)
+               : true
+           ));
+    }
+
     // Global Super Admin VAT Verification URL Config Validation
     function isValidGlobalVerifyConfig(data) {
       return data.keys().hasAll(['id', 'publicVerifyBaseUrl'])
@@ -23,6 +91,26 @@ service cloud.firestore {
         && data.publicVerifyBaseUrl is string
         && data.publicVerifyBaseUrl.size() <= 300
         && data.publicVerifyBaseUrl.matches('^(https?://.+|)$')
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidAccessRegistryConfig(data) {
+      return data.keys().hasAll(['id', 'enabled'])
+        && data.keys().hasOnly(['id', 'enabled', 'syncedCount', 'updatedAt'])
+        && data.id is string && data.id == 'access_registry_ready'
+        && data.enabled is bool
+        && (!('syncedCount' in data) || (data.syncedCount is number && data.syncedCount >= 0))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidUserAccessRecord(data, emailKey) {
+      return data.keys().hasAll(['email', 'shopId', 'roleType', 'status'])
+        && data.keys().hasOnly(['email', 'shopId', 'roleType', 'status', 'updatedAt'])
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 200
+        && data.email == emailKey
+        && data.shopId is string && data.shopId.size() > 0 && data.shopId.size() <= 128
+        && data.roleType is string && data.roleType in ['shop_admin', 'shop_staff']
+        && data.status is string && data.status in ['active', 'inactive']
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
@@ -458,394 +546,421 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL MULTI-SHOP REGISTRY & ROLE ACCOUNTS
+    // AUTHENTICATION ACCESS DIRECTORY (Email-Keyed Shop Membership Index)
+    // =========================================================================
+    match /userAccess/{emailKey} {
+      allow get: if isSuperAdmin() || (hasAuthEmail() && emailKey == authEmail());
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(emailKey)
+        && isValidUserAccessRecord(incoming(), emailKey)
+        && (isSuperAdmin() || (canManageShopStaff(incoming().shopId) && incoming().roleType == 'shop_staff'));
+      allow delete: if isValidId(emailKey)
+        && (isSuperAdmin() || (canManageShopStaff(resource.data.shopId) && resource.data.roleType == 'shop_staff'));
+    }
+
+    // =========================================================================
+    // GLOBAL MULTI-SHOP REGISTRY & ROLE ACCOUNTS (Login Required)
     // =========================================================================
     match /shopTenants/{shopId} {
-      allow read: if true;
-      allow create, update: if isValidId(shopId) && isValidShopTenant(incoming());
-      allow delete: if isValidId(shopId) && shopId != 'bulbul_main';
+      allow get: if canAccessShopOrMain(shopId);
+      allow list: if isSuperAdmin()
+        || (accessRegistryActive()
+             ? (hasActiveUserAccessDoc() && resource.data.id == userAccessDoc().shopId)
+             : isSignedIn());
+      allow create: if isValidId(shopId) && isValidShopTenant(incoming()) && isSuperAdmin();
+      allow update: if isValidId(shopId)
+        && isValidShopTenant(incoming())
+        && (isSuperAdmin() || (
+             canAccessShopOrMain(shopId)
+             && (!accessRegistryActive() || (hasActiveUserAccessDoc() && userAccessDoc().roleType == 'shop_admin'))
+             && incoming().id == resource.data.id
+             && incoming().slotNumber == resource.data.slotNumber
+             && incoming().status == resource.data.status
+             && incoming().ownerEmail == resource.data.ownerEmail
+             && incoming().get('licenseExpiresAt', null) == resource.data.get('licenseExpiresAt', null)
+             && incoming().get('maxStaffLimit', null) == resource.data.get('maxStaffLimit', null)
+           ));
+      allow delete: if isValidId(shopId) && shopId != 'bulbul_main' && isSuperAdmin();
     }
 
     match /appUsers/{userId} {
-      allow read: if true;
-      allow create, update: if isValidId(userId) && isValidAppUser(incoming());
-      allow delete: if isValidId(userId);
+      allow get: if isSuperAdmin()
+        || (hasAuthEmail() && (
+             !accessRegistryActive()
+             || (hasActiveUserAccessDoc() && (
+                  resource.data.email == authEmail()
+                  || (userAccessDoc().roleType == 'shop_admin' && resource.data.shopId == userAccessDoc().shopId)
+                ))
+           ));
+      allow list: if isSuperAdmin()
+        || (hasAuthEmail() && (
+             !accessRegistryActive()
+             || (hasActiveUserAccessDoc() && (
+                  resource.data.email == authEmail()
+                  || (userAccessDoc().roleType == 'shop_admin' && resource.data.shopId == userAccessDoc().shopId)
+                ))
+           ));
+      allow create, update: if isValidId(userId)
+        && isValidAppUser(incoming())
+        && (isSuperAdmin() || (canManageShopStaff(incoming().shopId) && incoming().roleType == 'shop_staff'));
+      allow delete: if isValidId(userId)
+        && (isSuperAdmin() || (canManageShopStaff(resource.data.shopId) && resource.data.roleType == 'shop_staff'));
     }
 
     // =========================================================================
     // ISOLATED TENANT COLLECTIONS FOR SHOPS 2..10 (`/shops/{shopId}/...`)
     // =========================================================================
     match /shops/{shopId}/inventory/{itemId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(itemId) && isValidInventoryItem(incoming());
-      allow delete: if isValidId(shopId) && isValidId(itemId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(itemId) && isValidInventoryItem(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(itemId);
     }
 
     match /shops/{shopId}/invoices/{invoiceId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(invoiceId) && isValidInvoice(incoming());
-      allow delete: if isValidId(shopId) && isValidId(invoiceId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(invoiceId);
     }
 
     match /shops/{shopId}/purchases/{purchaseId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(purchaseId) && isValidPurchase(incoming());
-      allow delete: if isValidId(shopId) && isValidId(purchaseId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(purchaseId) && isValidPurchase(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(purchaseId);
     }
 
     match /shops/{shopId}/settings/{settingsDocId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(settingsDocId) && isValidShopSettings(incoming());
-      allow delete: if isValidId(shopId) && isValidId(settingsDocId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(settingsDocId) && isValidShopSettings(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(settingsDocId);
     }
 
     match /shops/{shopId}/expenses/{expenseId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(expenseId) && isValidExpense(incoming());
-      allow delete: if isValidId(shopId) && isValidId(expenseId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(expenseId);
     }
 
     match /shops/{shopId}/balanceTransfers/{transferId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(transferId) && isValidBalanceTransfer(incoming());
-      allow delete: if isValidId(shopId) && isValidId(transferId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(transferId) && isValidBalanceTransfer(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(transferId);
     }
 
     match /shops/{shopId}/balancePools/{poolId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(poolId) && isValidBalancePool(incoming());
-      allow delete: if isValidId(shopId) && isValidId(poolId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(poolId) && isValidBalancePool(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(poolId);
     }
 
     match /shops/{shopId}/repairs/{repairId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(repairId) && isValidRepairJob(incoming());
-      allow delete: if isValidId(shopId) && isValidId(repairId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(repairId) && isValidRepairJob(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(repairId);
     }
 
     match /shops/{shopId}/customerDues/{dueId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(dueId) && isValidCustomerDue(incoming());
-      allow delete: if isValidId(shopId) && isValidId(dueId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(dueId) && isValidCustomerDue(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(dueId);
     }
 
     match /shops/{shopId}/consignments/{consignmentId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(consignmentId) && isValidConsignment(incoming());
-      allow delete: if isValidId(shopId) && isValidId(consignmentId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(consignmentId) && isValidConsignment(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(consignmentId);
     }
 
     match /shops/{shopId}/customers/{customerId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(customerId) && isValidCustomer(incoming());
-      allow delete: if isValidId(shopId) && isValidId(customerId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(customerId) && isValidCustomer(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(customerId);
     }
 
     match /shops/{shopId}/parties/{partyId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(partyId) && isValidParty(incoming());
-      allow delete: if isValidId(shopId) && isValidId(partyId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(partyId) && isValidParty(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(partyId);
     }
 
     match /shops/{shopId}/ownerHandoverPurchases/{purchaseId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
-      allow delete: if isValidId(shopId) && isValidId(purchaseId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(purchaseId);
     }
 
     match /shops/{shopId}/ownerHandovers/{handoverId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(handoverId) && isValidOwnerHandover(incoming());
-      allow delete: if isValidId(shopId) && isValidId(handoverId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(handoverId) && isValidOwnerHandover(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(handoverId);
     }
 
     match /shops/{shopId}/cashBankEntries/{entryId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(entryId) && isValidCashBankEntry(incoming());
-      allow delete: if isValidId(shopId) && isValidId(entryId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(entryId) && isValidCashBankEntry(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(entryId);
     }
 
     match /shops/{shopId}/bankAccounts/{accountId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(accountId) && isValidBankAccount(incoming());
-      allow delete: if isValidId(shopId) && isValidId(accountId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(accountId) && isValidBankAccount(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(accountId);
     }
 
     match /shops/{shopId}/fieldAgents/{agentId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(agentId) && isValidFieldAgent(incoming());
-      allow delete: if isValidId(shopId) && isValidId(agentId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(agentId) && isValidFieldAgent(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(agentId);
     }
 
     match /shops/{shopId}/agentHandovers/{handoverId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(handoverId) && isValidAgentHandover(incoming());
-      allow delete: if isValidId(shopId) && isValidId(handoverId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(handoverId) && isValidAgentHandover(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(handoverId);
     }
 
     match /shops/{shopId}/usedPhones/{phoneId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
-      allow delete: if isValidId(shopId) && isValidId(phoneId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(phoneId);
     }
 
     match /shops/{shopId}/customerAdvances/{advanceId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(advanceId) && isValidCustomerAdvance(incoming());
-      allow delete: if isValidId(shopId) && isValidId(advanceId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(advanceId) && isValidCustomerAdvance(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(advanceId);
     }
 
     match /shops/{shopId}/cashClosings/{closingId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(closingId) && isValidCashClosing(incoming());
-      allow delete: if isValidId(shopId) && isValidId(closingId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(closingId) && isValidCashClosing(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(closingId);
     }
 
     match /shops/{shopId}/godowns/{godownId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(godownId) && isValidGodown(incoming());
-      allow delete: if isValidId(shopId) && isValidId(godownId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(godownId) && isValidGodown(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(godownId);
     }
 
     match /shops/{shopId}/stockTransfers/{transferId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(transferId) && isValidStockTransfer(incoming());
-      allow delete: if isValidId(shopId) && isValidId(transferId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(transferId) && isValidStockTransfer(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(transferId);
     }
 
     match /shops/{shopId}/pdcCheques/{chequeId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(chequeId) && isValidPdcCheque(incoming());
-      allow delete: if isValidId(shopId) && isValidId(chequeId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(chequeId) && isValidPdcCheque(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(chequeId);
     }
 
     match /shops/{shopId}/saleOrders/{orderId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(orderId) && isValidSaleOrder(incoming());
-      allow delete: if isValidId(shopId) && isValidId(orderId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(orderId) && isValidSaleOrder(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(orderId);
     }
 
     match /shops/{shopId}/creditDebitNotes/{noteId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(noteId) && isValidCreditDebitNote(incoming());
-      allow delete: if isValidId(shopId) && isValidId(noteId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(noteId) && isValidCreditDebitNote(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(noteId);
     }
 
     match /shops/{shopId}/partyPayments/{paymentId} {
-      allow read: if isValidId(shopId);
-      allow create, update: if isValidId(shopId) && isValidId(paymentId) && isValidPartyPayment(incoming());
-      allow delete: if isValidId(shopId) && isValidId(paymentId);
+      allow read: if canAccessTenantShop(shopId);
+      allow create, update: if canAccessTenantShop(shopId) && isValidId(paymentId) && isValidPartyPayment(incoming());
+      allow delete: if canAccessTenantShop(shopId) && isValidId(paymentId);
     }
 
     // =========================================================================
-    // SHOP 1 PRIMARY COLLECTIONS (Existing Live Records Preserved Untouched)
+    // SHOP 1 PRIMARY COLLECTIONS (Login + Shop 1 / Super Admin Required)
     // =========================================================================
-    // Inventory Collection
     match /inventory/{itemId} {
-      allow read: if true;
-      allow create, update: if isValidId(itemId) && isValidInventoryItem(incoming());
-      allow delete: if isValidId(itemId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(itemId) && isValidInventoryItem(incoming());
+      allow delete: if canAccessMainShop() && isValidId(itemId);
     }
 
-    // Invoices Collection
     match /invoices/{invoiceId} {
-      allow read: if true;
-      allow create, update: if isValidId(invoiceId) && isValidInvoice(incoming());
-      allow delete: if isValidId(invoiceId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if canAccessMainShop() && isValidId(invoiceId);
     }
 
-    // Purchases Collection
     match /purchases/{purchaseId} {
-      allow read: if true;
-      allow create, update: if isValidId(purchaseId) && isValidPurchase(incoming());
-      allow delete: if isValidId(purchaseId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(purchaseId) && isValidPurchase(incoming());
+      allow delete: if canAccessMainShop() && isValidId(purchaseId);
     }
 
-    // Settings Collection
     match /settings/{settingsDocId} {
-      allow read: if true;
-      allow write: if isValidId(settingsDocId) && isValidShopSettings(incoming());
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(settingsDocId) && isValidShopSettings(incoming());
+      allow delete: if isSuperAdmin() && isValidId(settingsDocId);
     }
 
-    // Expenses Collection
     match /expenses/{expenseId} {
-      allow read: if true;
-      allow create, update: if isValidId(expenseId) && isValidExpense(incoming());
-      allow delete: if isValidId(expenseId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if canAccessMainShop() && isValidId(expenseId);
     }
 
-    // Balance Transfers Collection
     match /balanceTransfers/{transferId} {
-      allow read: if true;
-      allow create, update: if isValidId(transferId) && isValidBalanceTransfer(incoming());
-      allow delete: if isValidId(transferId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(transferId) && isValidBalanceTransfer(incoming());
+      allow delete: if canAccessMainShop() && isValidId(transferId);
     }
 
-    // Balance Pools Collection
     match /balancePools/{poolId} {
-      allow read: if true;
-      allow write: if isValidId(poolId) && isValidBalancePool(incoming());
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(poolId) && isValidBalancePool(incoming());
+      allow delete: if isSuperAdmin() && isValidId(poolId);
     }
 
-    // Repair Jobs Collection
     match /repairs/{repairId} {
-      allow read: if true;
-      allow create, update: if isValidId(repairId) && isValidRepairJob(incoming());
-      allow delete: if isValidId(repairId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(repairId) && isValidRepairJob(incoming());
+      allow delete: if canAccessMainShop() && isValidId(repairId);
     }
 
-    // Customer Dues Collection
     match /customerDues/{dueId} {
-      allow read: if true;
-      allow create, update: if isValidId(dueId) && isValidCustomerDue(incoming());
-      allow delete: if isValidId(dueId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(dueId) && isValidCustomerDue(incoming());
+      allow delete: if canAccessMainShop() && isValidId(dueId);
     }
 
-    // Consignments Collection
     match /consignments/{consignmentId} {
-      allow read: if true;
-      allow create, update: if isValidId(consignmentId) && isValidConsignment(incoming());
-      allow delete: if isValidId(consignmentId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(consignmentId) && isValidConsignment(incoming());
+      allow delete: if canAccessMainShop() && isValidId(consignmentId);
     }
 
-    // Customers Collection
     match /customers/{customerId} {
-      allow read: if true;
-      allow create, update: if isValidId(customerId) && isValidCustomer(incoming());
-      allow delete: if isValidId(customerId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(customerId) && isValidCustomer(incoming());
+      allow delete: if canAccessMainShop() && isValidId(customerId);
     }
 
-    // Parties Collection
     match /parties/{partyId} {
-      allow read: if true;
-      allow create, update: if isValidId(partyId) && isValidParty(incoming());
-      allow delete: if isValidId(partyId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(partyId) && isValidParty(incoming());
+      allow delete: if canAccessMainShop() && isValidId(partyId);
     }
 
-    // Owner Handover Purchases Collection
     match /ownerHandoverPurchases/{purchaseId} {
-      allow read: if true;
-      allow create, update: if isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
-      allow delete: if isValidId(purchaseId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(purchaseId) && isValidOwnerHandoverPurchase(incoming());
+      allow delete: if canAccessMainShop() && isValidId(purchaseId);
     }
 
-    // Owner Handovers Collection
     match /ownerHandovers/{handoverId} {
-      allow read: if true;
-      allow create, update: if isValidId(handoverId) && isValidOwnerHandover(incoming());
-      allow delete: if isValidId(handoverId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(handoverId) && isValidOwnerHandover(incoming());
+      allow delete: if canAccessMainShop() && isValidId(handoverId);
     }
 
-    // Cash & Bank Entries Collection
     match /cashBankEntries/{entryId} {
-      allow read: if true;
-      allow create, update: if isValidId(entryId) && isValidCashBankEntry(incoming());
-      allow delete: if isValidId(entryId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(entryId) && isValidCashBankEntry(incoming());
+      allow delete: if canAccessMainShop() && isValidId(entryId);
     }
 
-    // Bank Accounts Collection
     match /bankAccounts/{accountId} {
-      allow read: if true;
-      allow create, update: if isValidId(accountId) && isValidBankAccount(incoming());
-      allow delete: if isValidId(accountId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(accountId) && isValidBankAccount(incoming());
+      allow delete: if canAccessMainShop() && isValidId(accountId);
     }
 
-    // Field Sale Agents Collection
     match /fieldAgents/{agentId} {
-      allow read: if true;
-      allow create, update: if isValidId(agentId) && isValidFieldAgent(incoming());
-      allow delete: if isValidId(agentId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(agentId) && isValidFieldAgent(incoming());
+      allow delete: if canAccessMainShop() && isValidId(agentId);
     }
 
-    // Field Agent Handover History Collection
     match /agentHandovers/{handoverId} {
-      allow read: if true;
-      allow create, update: if isValidId(handoverId) && isValidAgentHandover(incoming());
-      allow delete: if isValidId(handoverId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(handoverId) && isValidAgentHandover(incoming());
+      allow delete: if canAccessMainShop() && isValidId(handoverId);
     }
 
-    // Used Phone Purchases / Trade-In History Collection
     match /usedPhones/{phoneId} {
-      allow read: if true;
-      allow create, update: if isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
-      allow delete: if isValidId(phoneId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(phoneId) && isValidUsedPhonePurchase(incoming());
+      allow delete: if canAccessMainShop() && isValidId(phoneId);
     }
 
-    // Customer Advance Deposits History Collection
     match /customerAdvances/{advanceId} {
-      allow read: if true;
-      allow create, update: if isValidId(advanceId) && isValidCustomerAdvance(incoming());
-      allow delete: if isValidId(advanceId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(advanceId) && isValidCustomerAdvance(incoming());
+      allow delete: if canAccessMainShop() && isValidId(advanceId);
     }
 
-    // Daily Cash Closings (Z-Closing) Collection
     match /cashClosings/{closingId} {
-      allow read: if true;
-      allow create, update: if isValidId(closingId) && isValidCashClosing(incoming());
-      allow delete: if isValidId(closingId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(closingId) && isValidCashClosing(incoming());
+      allow delete: if canAccessMainShop() && isValidId(closingId);
     }
 
-    // Multi-Godown Locations Collection
     match /godowns/{godownId} {
-      allow read: if true;
-      allow create, update: if isValidId(godownId) && isValidGodown(incoming());
-      allow delete: if isValidId(godownId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(godownId) && isValidGodown(incoming());
+      allow delete: if canAccessMainShop() && isValidId(godownId);
     }
 
-    // Godown Stock Transfers History Collection
     match /stockTransfers/{transferId} {
-      allow read: if true;
-      allow create, update: if isValidId(transferId) && isValidStockTransfer(incoming());
-      allow delete: if isValidId(transferId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(transferId) && isValidStockTransfer(incoming());
+      allow delete: if canAccessMainShop() && isValidId(transferId);
     }
 
-    // Post-Dated Cheques (PDC) Register Collection
     match /pdcCheques/{chequeId} {
-      allow read: if true;
-      allow create, update: if isValidId(chequeId) && isValidPdcCheque(incoming());
-      allow delete: if isValidId(chequeId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(chequeId) && isValidPdcCheque(incoming());
+      allow delete: if canAccessMainShop() && isValidId(chequeId);
     }
 
-    // Sale Orders Collection
     match /saleOrders/{orderId} {
-      allow read: if true;
-      allow create, update: if isValidId(orderId) && isValidSaleOrder(incoming());
-      allow delete: if isValidId(orderId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(orderId) && isValidSaleOrder(incoming());
+      allow delete: if canAccessMainShop() && isValidId(orderId);
     }
 
-    // Credit & Debit Notes Collection
     match /creditDebitNotes/{noteId} {
-      allow read: if true;
-      allow create, update: if isValidId(noteId) && isValidCreditDebitNote(incoming());
-      allow delete: if isValidId(noteId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(noteId) && isValidCreditDebitNote(incoming());
+      allow delete: if canAccessMainShop() && isValidId(noteId);
     }
 
-    // Party Payment In & Payment Out Collection
     match /partyPayments/{paymentId} {
-      allow read: if true;
-      allow create, update: if isValidId(paymentId) && isValidPartyPayment(incoming());
-      allow delete: if isValidId(paymentId);
+      allow read: if canAccessMainShop();
+      allow create, update: if canAccessMainShop() && isValidId(paymentId) && isValidPartyPayment(incoming());
+      allow delete: if canAccessMainShop() && isValidId(paymentId);
     }
 
-    // Global VAT Verification Link Config (Set once by Super Admin for all shops)
+    // Global VAT Verification Link Config (Read-only for public VAT QR; Write strictly Super Admin)
     match /globalConfig/{configId} {
-      allow get: if isValidStrictId(configId) && configId == 'public_verify';
+      allow get: if isValidStrictId(configId) && (configId == 'public_verify' || (configId == 'access_registry_ready' && isSuperAdmin()));
       allow list: if false;
-      allow create, update: if isValidStrictId(configId) && configId == 'public_verify' && isValidGlobalVerifyConfig(incoming());
+      allow create, update: if isValidStrictId(configId) && isSuperAdmin() && (
+        (configId == 'public_verify' && isValidGlobalVerifyConfig(incoming()))
+        || (configId == 'access_registry_ready' && isValidAccessRegistryConfig(incoming()))
+      );
       allow delete: if false;
     }
 
-    // Public Shop Name & Logo Branding for Customer VAT QR Verification Links
+    // Public Shop Name & Logo Branding for Customer VAT QR Verification Links (Zero PII)
     match /publicShopBranding/{shopId} {
       allow get: if isValidStrictId(shopId);
       allow list: if false;
-      allow create, update: if isValidStrictId(shopId) && isValidPublicShopBranding(incoming(), shopId);
-      allow delete: if isValidStrictId(shopId);
+      allow create, update: if isValidStrictId(shopId) && canAccessShopOrMain(shopId) && isValidPublicShopBranding(incoming(), shopId);
+      allow delete: if isValidStrictId(shopId) && canAccessShopOrMain(shopId);
     }
 
-    // Test connectivity document
+    // Test connectivity document (Requires authenticated session)
     match /test/{testId} {
-      allow read, write: if isValidId(testId);
+      allow get: if isSignedIn() && isValidId(testId);
+      allow list: if false;
+      allow write: if false;
     }
   }
 }

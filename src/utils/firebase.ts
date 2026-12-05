@@ -7,7 +7,10 @@ import {
   updateProfile,
   GoogleAuthProvider,
   signInWithPopup,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
   Auth,
+  User,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -23,11 +26,14 @@ import {
   writeBatch,
   getDoc,
   getDocFromServer,
+  query,
+  where,
   enableNetwork,
   disableNetwork,
   Firestore,
   CollectionReference,
   DocumentReference,
+  Query,
 } from 'firebase/firestore';
 import {
   OfflineSyncMutation,
@@ -108,6 +114,7 @@ import {
 import { DEFAULT_SHOP_SETTINGS, LEGACY_MOCK_PROD_IDS } from '../data/initialData';
 import {
   DEFAULT_MAIN_SHOP_ID,
+  SUPER_ADMIN_EMAIL,
   buildDefaultShopSettingsForTenant,
   getDefaultMainShopTenant,
   normalizeShop1TenantEmail,
@@ -256,12 +263,13 @@ export async function provisionFirebaseAuthUser(params: {
 
 /**
  * Syncs login session with Firebase Auth when user signs in with an Email + Password.
- * Auto-provisions existing legacy email accounts seamlessly on first login.
+ * Auto-provisions missing Firebase Auth accounts ONLY when caller explicitly verified local RBAC first (allowAutoProvision: true).
  */
 export async function syncFirebaseAuthOnLogin(
   email: string,
   password: string,
-  displayName?: string
+  displayName?: string,
+  options?: { allowAutoProvision?: boolean }
 ): Promise<FirebaseAuthSyncResult> {
   const cleanEmail = (email || '').trim().toLowerCase();
   const cleanPassword = (password || '').trim();
@@ -277,7 +285,10 @@ export async function syncFirebaseAuthOnLogin(
     return { linked: true, uid: cred.user?.uid };
   } catch (err: any) {
     const code = String(err?.code || '');
-    if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+    if (
+      options?.allowAutoProvision === true &&
+      (code === 'auth/user-not-found' || code === 'auth/invalid-credential')
+    ) {
       try {
         const created = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPassword);
         if (displayName && created.user) {
@@ -293,6 +304,9 @@ export async function syncFirebaseAuthOnLogin(
         if (createCode === 'auth/operation-not-allowed' || createCode === 'auth/admin-restricted-operation') {
           return { linked: false, providerDisabled: true, reason: createCode };
         }
+        if (createCode === 'auth/email-already-in-use') {
+          return { linked: false, alreadyExists: true, reason: createCode };
+        }
         return { linked: false, reason: createCode || 'login-sync-skipped' };
       }
     }
@@ -301,6 +315,19 @@ export async function syncFirebaseAuthOnLogin(
     }
     return { linked: false, reason: code || 'auth-sync-warning' };
   }
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<boolean> {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) return false;
+  await sendPasswordResetEmail(auth, cleanEmail);
+  return true;
+}
+
+export function subscribeToFirebaseAuthState(
+  onUpdate: (user: User | null) => void
+): () => void {
+  return onAuthStateChanged(auth, onUpdate);
 }
 
 export async function signInWithGooglePopup(): Promise<{ email: string; displayName: string; uid: string }> {
@@ -670,13 +697,323 @@ export async function testFirebaseConnection(): Promise<boolean> {
 // -------------------------------------------------------------
 // GLOBAL MULTI-SHOP REGISTRY & ACCOUNT SYNC (Super Admin + Shop Admins + Staff)
 // -------------------------------------------------------------
+export interface UserAccessDirectoryEntry {
+  email: string;
+  shopId: string;
+  roleType: 'shop_admin' | 'shop_staff';
+  status: 'active' | 'inactive';
+  updatedAt?: string;
+}
+
+export async function syncUserAccessEntry(entry: {
+  email: string;
+  shopId: string;
+  roleType: 'shop_admin' | 'shop_staff';
+  status: 'active' | 'inactive';
+}): Promise<void> {
+  const cleanEmail = (entry.email || '').trim().toLowerCase();
+  const cleanShopId = (entry.shopId || '').trim();
+  if (
+    !cleanEmail ||
+    !cleanEmail.includes('@') ||
+    cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase() ||
+    !cleanShopId
+  ) {
+    return;
+  }
+  const cleanPayload: UserAccessDirectoryEntry = cleanForFirestore({
+    email: cleanEmail,
+    shopId: cleanShopId,
+    roleType: entry.roleType,
+    status: entry.status === 'active' ? 'active' : 'inactive',
+    updatedAt: new Date().toISOString(),
+  });
+  await executeOfflineMutation(
+    {
+      shopId: '__global__',
+      collection: 'userAccess',
+      docId: cleanEmail,
+      action: 'upsert',
+      payload: cleanPayload,
+    },
+    async () => {
+      await setDoc(doc(db, 'userAccess', cleanEmail), cleanPayload, { merge: true });
+    }
+  );
+}
+
+export async function deleteUserAccessEntry(email: string): Promise<void> {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
+    return;
+  }
+  await executeOfflineMutation(
+    {
+      shopId: '__global__',
+      collection: 'userAccess',
+      docId: cleanEmail,
+      action: 'delete',
+    },
+    async () => {
+      await deleteDoc(doc(db, 'userAccess', cleanEmail));
+    }
+  );
+}
+
+/**
+ * Keeps `/userAccess/{email}` and `/globalConfig/access_registry_ready` in sync
+ * when signed in as Super Admin so Firestore rules enforce strict shop & user isolation.
+ */
+export async function syncAuthDirectoryFromRegistry(
+  shops: ShopTenant[],
+  users: AppUserAccount[]
+): Promise<{ synced: number; removed: number }> {
+  const authEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+  if (!isBrowserOnline() || authEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) {
+    return { synced: 0, removed: 0 };
+  }
+
+  const effectiveShops: ShopTenant[] = shops.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)
+    ? shops.map(normalizeShop1TenantEmail)
+    : [getDefaultMainShopTenant(), ...shops.map(normalizeShop1TenantEmail)];
+
+  const shopMap = new Map<string, ShopTenant>();
+  effectiveShops.forEach((s) => {
+    if (s?.id) shopMap.set(s.id, s);
+  });
+
+  const desiredMap = new Map<string, Omit<UserAccessDirectoryEntry, 'updatedAt'>>();
+
+  for (const user of users) {
+    if (!user?.shopId || !user.email) continue;
+    const cleanEmail = user.email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
+      continue;
+    }
+    const parentShop = shopMap.get(user.shopId);
+    const effectiveStatus: 'active' | 'inactive' =
+      parentShop && parentShop.status !== 'active'
+        ? 'inactive'
+        : user.status === 'active'
+        ? 'active'
+        : 'inactive';
+    desiredMap.set(cleanEmail, {
+      email: cleanEmail,
+      shopId: user.shopId,
+      roleType: user.roleType === 'shop_admin' ? 'shop_admin' : 'shop_staff',
+      status: effectiveStatus,
+    });
+  }
+
+  for (const shop of effectiveShops) {
+    const ownerEmail = (shop.ownerEmail || '').trim().toLowerCase();
+    if (!ownerEmail || !ownerEmail.includes('@') || ownerEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
+      continue;
+    }
+    const existingEntry = desiredMap.get(ownerEmail);
+    desiredMap.set(ownerEmail, {
+      email: ownerEmail,
+      shopId: shop.id,
+      roleType: 'shop_admin',
+      status:
+        shop.status === 'active' && (!existingEntry || existingEntry.status === 'active')
+          ? 'active'
+          : 'inactive',
+    });
+  }
+
+  const existingSnap = await getDocs(collection(db, 'userAccess')).catch(() => null);
+  const existingMap = new Map<string, UserAccessDirectoryEntry>();
+  existingSnap?.forEach((d) => {
+    const data = d.data() as UserAccessDirectoryEntry;
+    if (data) existingMap.set(d.id.toLowerCase(), data);
+  });
+
+  const nowIso = new Date().toISOString();
+  let batch = writeBatch(db);
+  let opCount = 0;
+  let synced = 0;
+  let removed = 0;
+
+  for (const [emailKey, desired] of desiredMap.entries()) {
+    const current = existingMap.get(emailKey);
+    const needsUpsert =
+      !current ||
+      current.email !== desired.email ||
+      current.shopId !== desired.shopId ||
+      current.roleType !== desired.roleType ||
+      current.status !== desired.status;
+    if (needsUpsert) {
+      batch.set(
+        doc(db, 'userAccess', emailKey),
+        cleanForFirestore({ ...desired, updatedAt: nowIso }),
+        { merge: true }
+      );
+      opCount++;
+      synced++;
+      if (opCount >= 80) {
+        await commitBatchSafely(batch);
+        await sleepMs(180);
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    }
+  }
+
+  for (const existingKey of existingMap.keys()) {
+    if (!desiredMap.has(existingKey)) {
+      batch.delete(doc(db, 'userAccess', existingKey));
+      opCount++;
+      removed++;
+      if (opCount >= 80) {
+        await commitBatchSafely(batch);
+        await sleepMs(180);
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    }
+  }
+
+  // Normalize any legacy mixed-case email inside appUsers so email-scoped queries always match
+  for (const user of users) {
+    if (!user?.id || !user.email) continue;
+    const lower = user.email.trim().toLowerCase();
+    if (user.email !== lower) {
+      batch.set(doc(db, 'appUsers', user.id), cleanForFirestore({ email: lower, updatedAt: nowIso }), {
+        merge: true,
+      });
+      opCount++;
+      if (opCount >= 80) {
+        await commitBatchSafely(batch);
+        await sleepMs(180);
+        batch = writeBatch(db);
+        opCount = 0;
+      }
+    }
+  }
+
+  if (opCount > 0) {
+    await commitBatchSafely(batch);
+  }
+
+  // Enable registry enforcement only when userAccess holds the synchronized directory
+  if (desiredMap.size > 0) {
+    const readySnap = await getDocFromServer(doc(db, 'globalConfig', 'access_registry_ready')).catch(() => null);
+    const readyData = readySnap?.exists() ? (readySnap.data() as { enabled?: boolean; syncedCount?: number }) : null;
+    if (!readyData || readyData.enabled !== true || readyData.syncedCount !== desiredMap.size) {
+      await setDoc(
+        doc(db, 'globalConfig', 'access_registry_ready'),
+        cleanForFirestore({
+          id: 'access_registry_ready',
+          enabled: true,
+          syncedCount: desiredMap.size,
+          updatedAt: nowIso,
+        }),
+        { merge: true }
+      );
+    }
+  }
+
+  return { synced, removed };
+}
+
+/**
+ * Fetches minimal scoped shopTenant + appUser records right after Firebase Auth succeeds
+ * on a fresh device (before the user's app session mounts).
+ */
+export async function fetchAuthBootstrapForSignedInUser(
+  email: string,
+  isSuperAdminUser: boolean
+): Promise<{ shops: ShopTenant[]; users: AppUserAccount[] }> {
+  const cleanEmail = (email || auth.currentUser?.email || '').trim().toLowerCase();
+  if (!isBrowserOnline() || !auth.currentUser || !cleanEmail) {
+    return { shops: [], users: [] };
+  }
+
+  await resumeFirestoreNetwork().catch(() => {});
+
+  const shopsList: ShopTenant[] = [];
+  const usersList: AppUserAccount[] = [];
+  const deletedShops = getDeletedShopTenantIds();
+  const deletedUsers = getDeletedAppUserIds();
+
+  const pushShop = (t?: ShopTenant | null) => {
+    if (!t || !t.id) return;
+    if (t.id !== DEFAULT_MAIN_SHOP_ID && deletedShops.has(t.id)) return;
+    const normalized = normalizeShop1TenantEmail(t);
+    if (!shopsList.some((x) => x.id === normalized.id)) {
+      shopsList.push(normalized);
+    }
+  };
+
+  const pushUser = (u?: AppUserAccount | null) => {
+    if (!u || !u.id || deletedUsers.has(u.id)) return;
+    if (!usersList.some((x) => x.id === u.id)) {
+      usersList.push(u);
+    }
+  };
+
+  if (isSuperAdminUser) {
+    const [shopsSnap, usersSnap] = await Promise.all([
+      getDocs(collection(db, 'shopTenants')).catch(() => null),
+      getDocs(collection(db, 'appUsers')).catch(() => null),
+    ]);
+    shopsSnap?.forEach((d) => pushShop(d.data() as ShopTenant));
+    usersSnap?.forEach((d) => pushUser(d.data() as AppUserAccount));
+  } else {
+    const accessRef = doc(db, 'userAccess', cleanEmail);
+    const accessSnap = await getDocFromServer(accessRef).catch(() => getDoc(accessRef).catch(() => null));
+    const accessData = accessSnap?.exists() ? (accessSnap.data() as UserAccessDirectoryEntry) : null;
+
+    if (accessData?.shopId) {
+      const targetShopId = accessData.shopId;
+      const [shopSnap, selfUsersSnap, shopUsersSnap] = await Promise.all([
+        getDoc(doc(db, 'shopTenants', targetShopId)).catch(() => null),
+        getDocs(query(collection(db, 'appUsers'), where('email', '==', cleanEmail))).catch(() => null),
+        accessData.roleType === 'shop_admin'
+          ? getDocs(query(collection(db, 'appUsers'), where('shopId', '==', targetShopId))).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (shopSnap?.exists()) {
+        pushShop(shopSnap.data() as ShopTenant);
+      }
+      selfUsersSnap?.forEach((d) => pushUser(d.data() as AppUserAccount));
+      shopUsersSnap?.forEach((d) => pushUser(d.data() as AppUserAccount));
+    } else {
+      // Pre-registry bootstrap fallback before Super Admin publishes globalConfig/access_registry_ready
+      const [shopsSnap, selfUsersSnap] = await Promise.all([
+        getDocs(collection(db, 'shopTenants')).catch(() => null),
+        getDocs(query(collection(db, 'appUsers'), where('email', '==', cleanEmail))).catch(() => null),
+      ]);
+      shopsSnap?.forEach((d) => pushShop(d.data() as ShopTenant));
+      selfUsersSnap?.forEach((d) => pushUser(d.data() as AppUserAccount));
+      if (usersList.length === 0) {
+        const allUsersSnap = await getDocs(collection(db, 'appUsers')).catch(() => null);
+        allUsersSnap?.forEach((d) => pushUser(d.data() as AppUserAccount));
+      }
+    }
+  }
+
+  if (!shopsList.some((s) => s.id === DEFAULT_MAIN_SHOP_ID) && (isSuperAdminUser || shopsList.length === 0)) {
+    shopsList.unshift(getDefaultMainShopTenant());
+  }
+  shopsList.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
+
+  return { shops: shopsList, users: usersList };
+}
+
 export function subscribeToShopTenants(
   onUpdate: (shops: ShopTenant[], meta?: FirestoreSnapshotMeta) => void,
-  onError?: (err: any) => void
+  onError?: (err: any) => void,
+  options?: { shopId?: string }
 ): () => void {
-  const collRef = collection(db, 'shopTenants');
+  const scopedShopId = (options?.shopId || '').trim();
+  const targetQuery: Query = scopedShopId
+    ? query(collection(db, 'shopTenants'), where('id', '==', scopedShopId))
+    : collection(db, 'shopTenants');
+
   return onSnapshot(
-    collRef,
+    targetQuery,
     (snapshot) => {
       const deletedIds = getDeletedShopTenantIds();
       const list: ShopTenant[] = [];
@@ -688,7 +1025,7 @@ export function subscribeToShopTenants(
         }
         list.push(normalizeShop1TenantEmail(tenant));
       });
-      if (!list.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
+      if (!scopedShopId && !list.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
         list.unshift(getDefaultMainShopTenant());
       }
       list.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
@@ -894,11 +1231,19 @@ export async function syncTenantMetadataToShopSettings(tenant: ShopTenant): Prom
 
 export function subscribeToAppUsers(
   onUpdate: (users: AppUserAccount[], meta?: FirestoreSnapshotMeta) => void,
-  onError?: (err: any) => void
+  onError?: (err: any) => void,
+  options?: { shopId?: string; email?: string }
 ): () => void {
-  const collRef = collection(db, 'appUsers');
+  const cleanEmail = (options?.email || '').trim().toLowerCase();
+  const cleanShopId = (options?.shopId || '').trim();
+  const targetQuery: Query = cleanEmail
+    ? query(collection(db, 'appUsers'), where('email', '==', cleanEmail))
+    : cleanShopId
+    ? query(collection(db, 'appUsers'), where('shopId', '==', cleanShopId))
+    : collection(db, 'appUsers');
+
   return onSnapshot(
-    collRef,
+    targetQuery,
     (snapshot) => {
       const deletedIds = getDeletedAppUserIds();
       const list: AppUserAccount[] = [];
@@ -3584,6 +3929,8 @@ export async function pullShopSnapshotOnce(
   allowedShopIdOverride?: string | null,
   options?: {
     ignoreDeletedTombstones?: boolean;
+    roleType?: 'super_admin' | 'shop_admin' | 'shop_staff';
+    userEmail?: string;
   }
 ): Promise<PulledCloudSnapshot | null> {
   if (!isBrowserOnline()) return null;
@@ -3592,6 +3939,20 @@ export async function pullShopSnapshotOnce(
   // Flush local offline changes first so cloud snapshot never lacks recent offline work
   await flushOfflineOutbox(allowedShopIdOverride);
   await resumeFirestoreNetwork();
+
+  const authEmail = (options?.userEmail || auth.currentUser?.email || '').trim().toLowerCase();
+  const isSuperRole =
+    options?.roleType === 'super_admin' || authEmail === SUPER_ADMIN_EMAIL.toLowerCase();
+  const shopsQuery: Query = isSuperRole
+    ? collection(db, 'shopTenants')
+    : query(collection(db, 'shopTenants'), where('id', '==', shopId));
+  const usersQuery: Query | null = isSuperRole
+    ? collection(db, 'appUsers')
+    : options?.roleType === 'shop_admin'
+    ? query(collection(db, 'appUsers'), where('shopId', '==', shopId))
+    : authEmail
+    ? query(collection(db, 'appUsers'), where('email', '==', authEmail))
+    : null;
 
   const prevStorageShopId = getActiveStorageShopId();
   const switchedStorageScope = prevStorageShopId !== shopId;
@@ -3632,8 +3993,8 @@ export async function pullShopSnapshotOnce(
       partyPaymentsSnap,
       globalVerifySnap,
     ] = await Promise.all([
-      getDocs(collection(db, 'shopTenants')),
-      getDocs(collection(db, 'appUsers')),
+      getDocs(shopsQuery).catch(() => null),
+      usersQuery ? getDocs(usersQuery).catch(() => null) : Promise.resolve(null),
       getDocs(getShopCollectionRef('inventory', shopId)),
       getDocs(getShopCollectionRef('invoices', shopId)),
       getDocFromServer(getShopDocRef('settings', 'shop_settings', shopId)).catch(() => null),
@@ -3681,7 +4042,7 @@ export async function pullShopSnapshotOnce(
 
     const deletedShops = getDeletedShopTenantIds();
     const shopTenants = collect<ShopTenant>(shopsSnap, deletedShops).map(normalizeShop1TenantEmail);
-    if (!shopTenants.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
+    if (isSuperRole && !shopTenants.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
       shopTenants.unshift(getDefaultMainShopTenant());
     }
     shopTenants.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
@@ -4030,9 +4391,12 @@ export async function fetchPublicShopBranding(
   let settingsLogoUrl = '';
   let hasSettingsDoc = false;
 
+  const isSignedInSession = Boolean(auth.currentUser);
   const [pubResult, settingsResult] = await Promise.allSettled([
     getDoc(doc(db, 'publicShopBranding', cleanShopId)),
-    getDoc(getShopDocRef('settings', 'shop_settings', cleanShopId)),
+    isSignedInSession
+      ? getDoc(getShopDocRef('settings', 'shop_settings', cleanShopId))
+      : Promise.resolve(null),
   ]);
 
   if (pubResult.status === 'fulfilled') {
@@ -4046,7 +4410,7 @@ export async function fetchPublicShopBranding(
     handleFirestoreError(pubResult.reason, OperationType.GET, `publicShopBranding/${cleanShopId}`);
   }
 
-  if (settingsResult.status === 'fulfilled') {
+  if (settingsResult.status === 'fulfilled' && settingsResult.value) {
     const settingsSnap = settingsResult.value;
     if (settingsSnap.exists()) {
       hasSettingsDoc = true;
@@ -4054,14 +4418,14 @@ export async function fetchPublicShopBranding(
       settingsShopName = (sData?.shopName || '').trim();
       settingsLogoUrl = sanitizeLogo(sData?.logoUrl);
     }
-  } else {
+  } else if (settingsResult.status === 'rejected') {
     handleFirestoreError(settingsResult.reason, OperationType.GET, `shop:${cleanShopId}/settings/shop_settings`);
   }
 
   let shopName = settingsShopName || pubShopName;
   const logoUrl = hasSettingsDoc ? (settingsLogoUrl || (isMainShop ? pubLogoUrl : '')) : pubLogoUrl;
 
-  if (!shopName) {
+  if (!shopName && isSignedInSession) {
     try {
       const tenantSnap = await getDoc(doc(db, 'shopTenants', cleanShopId));
       if (tenantSnap.exists()) {

@@ -22,11 +22,15 @@ import {
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
 import { AppUserAccount, AuthSession, ShopSettings, ShopTenant } from '../types';
-import { authenticateAppUser, authenticateByGoogleEmail } from '../utils/rbac';
+import { SUPER_ADMIN_EMAIL, authenticateAppUser, authenticateByGoogleEmail } from '../utils/rbac';
 import {
+  auth,
+  isBrowserOnline,
   syncFirebaseAuthOnLogin,
   signInWithGooglePopup,
   signOutFirebaseAuth,
+  fetchAuthBootstrapForSignedInUser,
+  sendFirebasePasswordReset,
 } from '../utils/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -36,6 +40,7 @@ interface LoginOverlayProps {
   users: AppUserAccount[];
   externalError?: string | null;
   onDismissExternalError?: () => void;
+  onBootstrapDirectory?: (data: { shops?: ShopTenant[]; users?: AppUserAccount[] }) => void;
   onAuthenticated: (session: AuthSession) => void;
 }
 
@@ -223,12 +228,15 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
   users,
   externalError,
   onDismissExternalError,
+  onBootstrapDirectory,
   onAuthenticated,
 }) => {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetEmailTarget, setResetEmailTarget] = useState<string | null>(null);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [savedLogins, setSavedLogins] = useState<SavedDeviceLogin[]>(() =>
@@ -310,9 +318,18 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
     }
   };
 
+  const mergeByIdSafe = <T extends { id: string }>(localList: T[], remoteList: T[]): T[] => {
+    if (!remoteList || remoteList.length === 0) return localList;
+    const map = new Map<string, T>();
+    localList.forEach((x) => x?.id && map.set(x.id, x));
+    remoteList.forEach((x) => x?.id && map.set(x.id, x));
+    return Array.from(map.values());
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const enteredPwd = password.trim();
+    const rawId = identifier.trim();
 
     if (!enteredPwd) {
       setError('Please enter your password.');
@@ -322,42 +339,115 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
     setIsSavedDropdownOpen(false);
     setIsSubmitting(true);
     setError(null);
+    setResetEmailTarget(null);
+    setResetSentMsg(null);
     onDismissExternalError?.();
 
-    const authResult = authenticateAppUser({
-      identifier,
+    let effectiveShops = shops;
+    let effectiveUsers = users;
+    let authResult = authenticateAppUser({
+      identifier: rawId,
       password: enteredPwd,
-      shops,
-      users,
+      shops: effectiveShops,
+      users: effectiveUsers,
     });
+
+    let firebaseLinked = Boolean(auth.currentUser);
+    let firebaseUidFromBoot = auth.currentUser?.uid || '';
+
+    // Brand-new device / cleared localStorage: sign into Firebase Auth strictly (NO auto-registration),
+    // then fetch scoped shop/user directory and verify RBAC account status.
+    if (!authResult.ok && isBrowserOnline() && rawId.includes('@') && enteredPwd.length >= 6) {
+      const cleanEmail = rawId.toLowerCase();
+      const fbCheck = await syncFirebaseAuthOnLogin(cleanEmail, enteredPwd, undefined, {
+        allowAutoProvision: false,
+      });
+      if (fbCheck.linked) {
+        firebaseLinked = true;
+        firebaseUidFromBoot = fbCheck.uid || '';
+        const boot = await fetchAuthBootstrapForSignedInUser(
+          cleanEmail,
+          cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()
+        );
+        effectiveShops = mergeByIdSafe(effectiveShops, boot.shops);
+        effectiveUsers = mergeByIdSafe(effectiveUsers, boot.users);
+        authResult = authenticateAppUser({
+          identifier: rawId,
+          password: enteredPwd,
+          shops: effectiveShops,
+          users: effectiveUsers,
+        });
+        if (!authResult.ok) {
+          await signOutFirebaseAuth();
+          firebaseLinked = false;
+        }
+      }
+    }
 
     if (authResult.ok && authResult.session) {
       let sessionToApply = authResult.session;
       const loginEmail =
         (sessionToApply.email && sessionToApply.email.includes('@')
           ? sessionToApply.email
-          : identifier.trim().includes('@')
-          ? identifier.trim()
+          : rawId.includes('@')
+          ? rawId
           : '') || '';
 
-      if (loginEmail && enteredPwd.length >= 6) {
-        try {
-          const fbRes = await syncFirebaseAuthOnLogin(
-            loginEmail,
-            enteredPwd,
-            sessionToApply.name
-          );
-          if (fbRes.uid) {
-            sessionToApply = { ...sessionToApply, firebaseUid: fbRes.uid };
+      if (isBrowserOnline()) {
+        if (!firebaseLinked && loginEmail && enteredPwd.length >= 6) {
+          const fbRes = await syncFirebaseAuthOnLogin(loginEmail, enteredPwd, sessionToApply.name, {
+            allowAutoProvision: true,
+          });
+          if (fbRes.linked && fbRes.uid) {
+            firebaseLinked = true;
+            firebaseUidFromBoot = fbRes.uid;
+          } else if (fbRes.alreadyExists) {
+            setResetEmailTarget(loginEmail.toLowerCase());
+            setError(
+              'Cloud password differs from your updated app password. Click "Continue with Google" below, enter your previous Cloud password, or send a password reset email.'
+            );
+            setIsSubmitting(false);
+            return;
           }
-        } catch {
-          // Non-blocking: app RBAC login continues cleanly even offline
+        }
+
+        if (firebaseUidFromBoot) {
+          sessionToApply = { ...sessionToApply, firebaseUid: firebaseUidFromBoot };
+        }
+
+        if (firebaseLinked && loginEmail) {
+          const isSuper =
+            sessionToApply.roleType === 'super_admin' &&
+            loginEmail.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+          if (effectiveShops.length <= 1 || effectiveUsers.length === 0 || isSuper) {
+            try {
+              const boot = await fetchAuthBootstrapForSignedInUser(loginEmail, isSuper);
+              effectiveShops = mergeByIdSafe(effectiveShops, boot.shops);
+              effectiveUsers = mergeByIdSafe(effectiveUsers, boot.users);
+            } catch {
+              // ignore non-fatal directory refresh
+            }
+          }
+        }
+
+        if (!firebaseLinked && !auth.currentUser) {
+          setError(
+            enteredPwd.length < 6
+              ? 'Cloud Security requires at least a 6-character password (or sign in with Google below).'
+              : 'Could not verify Cloud session. Please sign in with Email & Password or Google.'
+          );
+          setIsSubmitting(false);
+          return;
         }
       }
 
-      if (rememberCredentials && identifier.trim()) {
+      if (effectiveShops !== shops || effectiveUsers !== users) {
+        onBootstrapDirectory?.({ shops: effectiveShops, users: effectiveUsers });
+      }
+
+      if (rememberCredentials && rawId) {
         const updated = upsertSavedDeviceLogin({
-          identifier: identifier.trim(),
+          identifier: rawId,
           password: enteredPwd,
           displayName: sessionToApply.name,
           roleLabel: sessionToApply.roleTitle || sessionToApply.roleType,
@@ -369,7 +459,13 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
       setIsSubmitting(false);
       onAuthenticated(sessionToApply);
     } else {
-      setError(authResult.error || 'Invalid credentials or account deactivated.');
+      if (isBrowserOnline() && users.length === 0 && rawId && !rawId.includes('@')) {
+        setError(
+          'First sign-in on a new device requires your registered Email & Password or "Continue with Google".'
+        );
+      } else {
+        setError(authResult.error || 'Invalid credentials or account deactivated.');
+      }
       setPassword('');
       setIsSubmitting(false);
     }
@@ -377,19 +473,33 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setResetEmailTarget(null);
+    setResetSentMsg(null);
     onDismissExternalError?.();
     setIsGoogleLoading(true);
     try {
       const googleUser = await signInWithGooglePopup();
+      let effectiveShops = shops;
+      let effectiveUsers = users;
+      if (isBrowserOnline()) {
+        const isSuper = googleUser.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+        const boot = await fetchAuthBootstrapForSignedInUser(googleUser.email, isSuper);
+        effectiveShops = mergeByIdSafe(effectiveShops, boot.shops);
+        effectiveUsers = mergeByIdSafe(effectiveUsers, boot.users);
+      }
+
       const authResult = authenticateByGoogleEmail({
         email: googleUser.email,
         displayName: googleUser.displayName,
         firebaseUid: googleUser.uid,
-        shops,
-        users,
+        shops: effectiveShops,
+        users: effectiveUsers,
       });
 
       if (authResult.ok && authResult.session) {
+        if (effectiveShops !== shops || effectiveUsers !== users) {
+          onBootstrapDirectory?.({ shops: effectiveShops, users: effectiveUsers });
+        }
         onAuthenticated(authResult.session);
       } else {
         await signOutFirebaseAuth();
@@ -791,7 +901,7 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                           isLicenseExpiredMsg ? 'text-amber-300' : 'text-rose-400'
                         }`}
                       />
-                      <div className="space-y-1">
+                      <div className="space-y-1.5 flex-1">
                         {isLicenseExpiredMsg && (
                           <div className="text-[11px] font-bold text-amber-300">
                             License Expired
@@ -801,6 +911,27 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
                         {isLicenseExpiredMsg && (
                           <div className="text-[11px] text-amber-200/90">
                             All store records and ledger data remain safely preserved. Contact Super Admin to renew your subscription days.
+                          </div>
+                        )}
+                        {resetEmailTarget && (
+                          <div className="pt-1 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await sendFirebasePasswordReset(resetEmailTarget);
+                                  setResetSentMsg(`Reset link sent to ${resetEmailTarget}. Check inbox/spam.`);
+                                } catch {
+                                  setResetSentMsg('Could not send reset email right now. Use "Continue with Google" below.');
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                              Send Cloud Password Reset Email
+                            </button>
+                            {resetSentMsg && (
+                              <span className="text-[11px] text-emerald-300 font-medium">{resetSentMsg}</span>
+                            )}
                           </div>
                         )}
                       </div>

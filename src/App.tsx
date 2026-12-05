@@ -278,6 +278,10 @@ import {
   syncDeleteCustomerAdvance,
   syncSaveCashClosing,
   syncDeleteCashClosing,
+  subscribeToFirebaseAuthState,
+  syncUserAccessEntry,
+  deleteUserAccessEntry,
+  syncAuthDirectoryFromRegistry,
   purgeLegacyMockData,
   syncFullRestore,
   cleanupObsoleteOutboxMutations,
@@ -444,8 +448,25 @@ export default function App() {
   });
   const isAuthenticated = Boolean(authSession);
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
+  const [firebaseAuthUser, setFirebaseAuthUser] = useState<{ uid: string; email: string } | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
+  const [registryServerReady, setRegistryServerReady] = useState<{ shops: boolean; users: boolean }>({
+    shops: false,
+    users: false,
+  });
+  const lastAuthDirectorySigRef = useRef<string>('');
   const [licenseTick, setLicenseTick] = useState<number>(() => Date.now());
   const [waGlobalBanner, setWaGlobalBanner] = useState<WhatsAppBannerEvent | null>(null);
+
+  useEffect(() => {
+    const unsubAuth = subscribeToFirebaseAuthState((user) => {
+      setFirebaseAuthUser(
+        user ? { uid: user.uid, email: (user.email || '').trim().toLowerCase() } : null
+      );
+      setFirebaseAuthReady(true);
+    });
+    return () => unsubAuth();
+  }, []);
 
   useEffect(() => installGlobalClickRipple(), []);
 
@@ -1353,7 +1374,10 @@ export default function App() {
     const shopSnapshotId = activeShopIdRef.current;
     const allowedFlushId = authSession?.roleType === 'super_admin' ? null : shopSnapshotId;
     await cleanupObsoleteOutboxMutations();
-    const pulled = await pullShopSnapshotOnce(shopSnapshotId, allowedFlushId);
+    const pulled = await pullShopSnapshotOnce(shopSnapshotId, allowedFlushId, {
+      roleType: authSession?.roleType,
+      userEmail: authSession?.email,
+    });
     if (!pulled || activeShopIdRef.current !== shopSnapshotId) return;
 
     [
@@ -1386,27 +1410,31 @@ export default function App() {
       'partyPayments',
     ].forEach((c) => remoteSyncedCollectionsRef.current.add(c));
 
-    setShops((prev) => {
-      const merged = mergeLocalAndRemoteById(
-        prev,
-        pulled.shopTenants,
-        getDeletedShopTenantIds(),
-        getPendingOutboxIdsFor('__global__', 'shopTenants')
-      );
-      merged.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
-      saveStoredShopTenants(merged);
-      return merged;
-    });
-    setAppUsers((prev) => {
-      const merged = mergeLocalAndRemoteById(
-        prev,
-        pulled.appUsers,
-        getDeletedAppUserIds(),
-        getPendingOutboxIdsFor('__global__', 'appUsers')
-      );
-      saveStoredAppUsers(merged);
-      return merged;
-    });
+    if (pulled.shopTenants.length > 0) {
+      setShops((prev) => {
+        const merged = mergeLocalAndRemoteById(
+          prev,
+          pulled.shopTenants,
+          getDeletedShopTenantIds(),
+          getPendingOutboxIdsFor('__global__', 'shopTenants')
+        );
+        merged.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
+        saveStoredShopTenants(merged);
+        return merged;
+      });
+    }
+    if (pulled.appUsers.length > 0 || authSession?.roleType !== 'shop_staff') {
+      setAppUsers((prev) => {
+        const merged = mergeLocalAndRemoteById(
+          prev,
+          pulled.appUsers,
+          getDeletedAppUserIds(),
+          getPendingOutboxIdsFor('__global__', 'appUsers')
+        );
+        saveStoredAppUsers(merged);
+        return merged;
+      });
+    }
     setInventory((prev) => {
       const merged = mergeLocalAndRemoteById(
         prev,
@@ -1755,36 +1783,71 @@ export default function App() {
     return res;
   };
 
+  // Re-lock old pre-security localStorage sessions cleanly when online without an active Firebase Auth token
+  useEffect(() => {
+    if (!authSession || !firebaseAuthReady || !isOnline) return;
+    if (!firebaseAuthUser) {
+      setAuthLockNotice(
+        language === 'bn'
+          ? 'ক্লাউড সিঙ্ক নিরাপদ রাখতে অনুগ্রহ করে একবার পুনরায় লগইন করুন।'
+          : 'Security update applied — please sign in once to reconnect Cloud Sync.'
+      );
+      saveStoredAuthSession(null);
+      setOutboxAllowedShopId(null);
+      resetShopWorkspaceInMemory();
+      setAuthSession(null);
+    }
+  }, [authSession, firebaseAuthReady, firebaseAuthUser, isOnline, language]);
+
   // Global Subscriptions: 10-Shop Registry & Multi-Role App Users
-  // Always active while logged out (Login screen) or for Super Admin / Live mode; paused only for logged-in Economy shops.
+  // Strictly requires active login + Firebase Auth token; queries are role/shop scoped for non-SuperAdmin accounts.
   useEffect(() => {
     const shouldListenGlobal =
-      isOnline && (!authSession || authSession.roleType === 'super_admin' || syncMode !== 'economy');
-    if (!shouldListenGlobal) {
+      isOnline &&
+      Boolean(authSession) &&
+      Boolean(firebaseAuthUser) &&
+      (authSession!.roleType === 'super_admin' || syncMode !== 'economy');
+    if (!shouldListenGlobal || !authSession) {
+      setRegistryServerReady({ shops: false, users: false });
       return;
     }
+
+    const isSuper = authSession.roleType === 'super_admin';
+    const tenantSubOptions = isSuper
+      ? undefined
+      : { shopId: authSession.assignedShopId || activeShopId };
+    const userSubOptions = isSuper
+      ? undefined
+      : authSession.roleType === 'shop_admin'
+      ? { shopId: authSession.assignedShopId || activeShopId }
+      : { email: authSession.email };
+
     const unsubTenants = subscribeToShopTenants(
-      (remoteShops) => {
+      (remoteShops, meta) => {
         if (!remoteShops) return;
         const deletedIds = getDeletedShopTenantIds();
         const protectedIds = getPendingOutboxIdsFor('__global__', 'shopTenants');
         setShops((prevLocal) => {
           const merged = mergeLocalAndRemoteById(prevLocal, remoteShops, deletedIds, protectedIds);
-          if (!merged.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
+          if (isSuper && !merged.some((s) => s.id === DEFAULT_MAIN_SHOP_ID)) {
             merged.unshift(getDefaultMainShopTenant());
           }
           merged.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
           saveStoredShopTenants(merged);
           return merged;
         });
+        if (isSuper && !meta?.fromCache) {
+          setRegistryServerReady((prev) => (prev.shops ? prev : { ...prev, shops: true }));
+        }
       },
       (err) => {
         console.warn('[Firestore Sub ShopTenants Warning]', err);
-      }
+      },
+      tenantSubOptions
     );
 
     const unsubUsers = subscribeToAppUsers(
-      (remoteUsers) => {
+      (remoteUsers, meta) => {
         if (!remoteUsers) return;
         const deletedIds = getDeletedAppUserIds();
         const protectedIds = getPendingOutboxIdsFor('__global__', 'appUsers');
@@ -1793,25 +1856,66 @@ export default function App() {
           saveStoredAppUsers(merged);
           return merged;
         });
+        if (isSuper && !meta?.fromCache) {
+          setRegistryServerReady((prev) => (prev.users ? prev : { ...prev, users: true }));
+        }
       },
       (err) => {
         console.warn('[Firestore Sub AppUsers Warning]', err);
-      }
+      },
+      userSubOptions
     );
 
     return () => {
       unsubTenants();
       unsubUsers();
     };
-  }, [authSession?.roleType, syncMode, isOnline]);
+  }, [
+    authSession?.roleType,
+    authSession?.assignedShopId,
+    authSession?.email,
+    activeShopId,
+    firebaseAuthUser?.uid,
+    syncMode,
+    isOnline,
+  ]);
 
-  // Global Super Admin VAT Verification URL Listener (paused in Economy shop mode; refreshed on Sync & Pull)
+  // Synchronize /userAccess directory and enable strict enforcement once Super Admin server snapshots settle
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !authSession ||
+      authSession.roleType !== 'super_admin' ||
+      !firebaseAuthUser ||
+      firebaseAuthUser.email !== SUPER_ADMIN_EMAIL.toLowerCase() ||
+      !registryServerReady.shops ||
+      !registryServerReady.users
+    ) {
+      return;
+    }
+    const sig =
+      shops.map((s) => `${s.id}:${s.status}:${(s.ownerEmail || '').toLowerCase()}`).join('|') +
+      '::' +
+      appUsers.map((u) => `${u.id}:${u.shopId}:${u.roleType}:${u.status}:${(u.email || '').toLowerCase()}`).join('|');
+    if (lastAuthDirectorySigRef.current === sig) return;
+    lastAuthDirectorySigRef.current = sig;
+
+    const timer = window.setTimeout(() => {
+      void syncAuthDirectoryFromRegistry(shops, appUsers).catch((err) => {
+        console.warn('[Auth Directory Sync Warning]', err);
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [isOnline, authSession, firebaseAuthUser, registryServerReady, shops, appUsers]);
+
+  // Global Super Admin VAT Verification URL Listener (authenticated only; paused in Economy shop mode)
   useEffect(() => {
     const shouldListenVerifyConfig =
       isOnline &&
-      (!authSession ||
-        syncMode === 'live' ||
-        (authSession.roleType === 'super_admin' && currentTab === 'superadmin'));
+      Boolean(authSession) &&
+      Boolean(firebaseAuthUser) &&
+      (syncMode === 'live' ||
+        (authSession!.roleType === 'super_admin' && currentTab === 'superadmin'));
     if (!shouldListenVerifyConfig) return;
     const unsubVerifyConfig = subscribeToGlobalVerifyConfig(
       (url) => {
@@ -1824,7 +1928,7 @@ export default function App() {
     return () => {
       unsubVerifyConfig();
     };
-  }, [isOnline, authSession, syncMode, currentTab]);
+  }, [isOnline, authSession, firebaseAuthUser, syncMode, currentTab]);
 
   // Fetch the issuing shop's public name & logo when a customer scans a VAT QR link (?v=...&s=<shopId>)
   useEffect(() => {
@@ -1945,14 +2049,14 @@ export default function App() {
       // ignore
     }
 
-    // In Economy (Low-Read) Mode or Offline state, do NOT attach 18 live onSnapshot listeners (0 background reads!)
+    // In Economy (Low-Read) Mode, Offline state, or before Firebase Auth resolves, do NOT attach live listeners
     if (syncMode === 'economy') {
       if (getOfflineSnapshot().pendingCount === 0) {
         void pauseFirestoreNetwork();
       }
       return;
     }
-    if (!isOnline) {
+    if (!isOnline || !firebaseAuthUser) {
       return;
     }
 
@@ -2700,7 +2804,7 @@ export default function App() {
       unsubCreditDebitNotes();
       unsubPartyPayments();
     };
-  }, [isAuthenticated, activeShopId, syncMode, isOnline]);
+  }, [isAuthenticated, activeShopId, syncMode, isOnline, firebaseAuthUser?.uid]);
 
   // Save inventory changes (Add/Edit) - updates locally and pushes to Firestore
   const handleSaveInventoryItem = async (item: InventoryItem) => {
@@ -2800,6 +2904,53 @@ export default function App() {
       setIsCloudSynced(true);
     } catch (err) {
       console.error('[Firebase Sync Error]', err);
+      setIsCloudSynced(false);
+    }
+  };
+
+  // Bulk import inventory items (CSV / Excel) with batch Cloud/Outbox sync
+  const handleBulkImportInventory = async (itemsToUpsert: InventoryItem[]) => {
+    if (!actionPermissions.canEditPrices) {
+      void rsAlert(
+        'Permission denied: Your role does not allow importing or editing inventory items.',
+        'Permission Denied'
+      );
+      return;
+    }
+    if (!itemsToUpsert || itemsToUpsert.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const normalizedItems = itemsToUpsert.map((item) => {
+      removeDeletedId(item.id);
+      const dedupedImeis = Array.from(
+        new Set((item.imeiList || []).map((im) => im.trim()).filter(Boolean))
+      );
+      return normalizeItemLocationData({
+        ...item,
+        imeiList: dedupedImeis,
+        updatedAt: item.updatedAt || nowIso,
+      });
+    });
+
+    setInventory((prev) => {
+      const incomingMap = new Map(normalizedItems.map((it) => [it.id, it]));
+      const keptExisting = prev.filter((it) => !incomingMap.has(it.id));
+      const updated = dedupeById<InventoryItem>([...normalizedItems, ...keptExisting]);
+      saveStoredInventory(updated);
+      return updated;
+    });
+
+    try {
+      const ops: MultiDocBatchOp[] = normalizedItems.map((item) => ({
+        collection: 'inventory',
+        docId: item.id,
+        data: item,
+      }));
+      await syncMultiDocBatch(`inv-import-${Date.now()}`, ops);
+      setIsCloudSynced(true);
+      setLastSyncTime(new Date());
+    } catch (err) {
+      console.error('[Firebase Bulk Import Sync Error]', err);
       setIsCloudSynced(false);
     }
   };
@@ -7022,6 +7173,7 @@ export default function App() {
       void rsAlert(`Shop name "${duplicateName.shopName}" already exists.`, 'Duplicate Shop Name');
       return;
     }
+    const prevShop = shops.find((s) => s.id === cleanShop.id);
     const nextList = dedupeById<ShopTenant>(
       isExisting ? shops.map((s) => (s.id === cleanShop.id ? cleanShop : s)) : [...shops, cleanShop]
     );
@@ -7040,6 +7192,21 @@ export default function App() {
 
     try {
       await syncSaveShopTenant(cleanShop);
+      if (cleanShop.ownerEmail) {
+        await syncUserAccessEntry({
+          email: cleanShop.ownerEmail,
+          shopId: cleanShop.id,
+          roleType: 'shop_admin',
+          status: cleanShop.status === 'active' ? 'active' : 'inactive',
+        });
+      }
+      if (
+        prevShop?.ownerEmail &&
+        prevShop.ownerEmail.trim().toLowerCase() !== cleanShop.ownerEmail &&
+        !appUsers.some((u) => (u.email || '').trim().toLowerCase() === prevShop.ownerEmail.trim().toLowerCase())
+      ) {
+        await deleteUserAccessEntry(prevShop.ownerEmail);
+      }
       if (isNew && cleanShop.id !== DEFAULT_MAIN_SHOP_ID) {
         await seedInitialShopSettingsForTenant(cleanShop);
       } else if (isExisting) {
@@ -7067,6 +7234,7 @@ export default function App() {
     if (shopId === DEFAULT_MAIN_SHOP_ID) return; // Primary Shop 1 is permanently protected
     addDeletedShopTenantId(shopId);
 
+    const removedShop = shops.find((s) => s.id === shopId);
     const nextShops = shops.filter((s) => s.id !== shopId);
     setShops(nextShops);
     saveStoredShopTenants(nextShops);
@@ -7094,7 +7262,15 @@ export default function App() {
 
     try {
       await syncDeleteShopTenant(shopId);
-      await Promise.all(doomedUsers.map((u) => syncDeleteAppUser(u.id)));
+      if (removedShop?.ownerEmail) {
+        await deleteUserAccessEntry(removedShop.ownerEmail);
+      }
+      await Promise.all(
+        doomedUsers.flatMap((u) => [
+          syncDeleteAppUser(u.id),
+          ...(u.email ? [deleteUserAccessEntry(u.email)] : []),
+        ])
+      );
       await syncPurgeDeletedShopCollections(shopId);
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
@@ -7436,6 +7612,7 @@ export default function App() {
       }
     }
 
+    const prevUser = appUsers.find((u) => u.id === userToSave.id);
     setAppUsers((prev) => {
       const exists = prev.some((u) => u.id === userToSave.id);
       const next = dedupeById<AppUserAccount>(
@@ -7447,6 +7624,28 @@ export default function App() {
 
     try {
       await syncSaveAppUser(userToSave);
+      const parentShop = shops.find((s) => s.id === userToSave.shopId);
+      const effectiveAccessStatus: 'active' | 'inactive' =
+        parentShop && parentShop.status !== 'active'
+          ? 'inactive'
+          : userToSave.status === 'active'
+          ? 'active'
+          : 'inactive';
+      if (userToSave.email) {
+        await syncUserAccessEntry({
+          email: userToSave.email,
+          shopId: userToSave.shopId,
+          roleType: userToSave.roleType === 'shop_admin' ? 'shop_admin' : 'shop_staff',
+          status: effectiveAccessStatus,
+        });
+      }
+      if (
+        prevUser?.email &&
+        prevUser.email.trim().toLowerCase() !== userToSave.email &&
+        !shops.some((s) => (s.ownerEmail || '').trim().toLowerCase() === prevUser.email.trim().toLowerCase())
+      ) {
+        await deleteUserAccessEntry(prevUser.email);
+      }
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
     } catch (err) {
@@ -7476,6 +7675,9 @@ export default function App() {
 
     try {
       await syncDeleteAppUser(userId);
+      if (target?.email) {
+        await deleteUserAccessEntry(target.email);
+      }
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
     } catch (err) {
@@ -7837,6 +8039,23 @@ export default function App() {
           users={appUsers}
           externalError={authLockNotice}
           onDismissExternalError={() => setAuthLockNotice(null)}
+          onBootstrapDirectory={(boot) => {
+            if (boot.shops && boot.shops.length > 0) {
+              setShops((prev) => {
+                const merged = dedupeById<ShopTenant>([...prev, ...boot.shops!]);
+                merged.sort((a, b) => (a.slotNumber || 1) - (b.slotNumber || 1));
+                saveStoredShopTenants(merged);
+                return merged;
+              });
+            }
+            if (boot.users && boot.users.length > 0) {
+              setAppUsers((prev) => {
+                const merged = dedupeById<AppUserAccount>([...prev, ...boot.users!]);
+                saveStoredAppUsers(merged);
+                return merged;
+              });
+            }
+          }}
           onAuthenticated={handleAuthenticated}
         />
         <DesktopContextMenu language={language} />
@@ -8365,6 +8584,7 @@ export default function App() {
               godowns={godowns}
               settings={settings}
               onSaveItem={handleSaveInventoryItem}
+              onBulkImportItems={handleBulkImportInventory}
               onDeleteItem={handleDeleteInventoryItem}
               onRestock={handleRestockInventory}
               onExecuteStockTransfer={handleExecuteStockTransfer}

@@ -23,6 +23,7 @@ import {
   MoreVertical,
   Warehouse,
   ArrowLeftRight,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { Godown, InventoryItem, InventoryAdjustmentLog, ShopSettings } from '../types';
 import { formatCurrency, formatDate, sanitizeItemWarranty } from '../utils/helpers';
@@ -48,6 +49,7 @@ import {
 import { BarcodeView } from './BarcodeView';
 import { BarcodeStickerModal, BarcodeStickerItem } from './BarcodeStickerModal';
 import { CameraBarcodeScannerModal } from './CameraBarcodeScannerModal';
+import { InventoryImportModal } from './InventoryImportModal';
 import { rsAlert, rsConfirm } from './RSDialog';
 
 interface InventoryProps {
@@ -55,6 +57,7 @@ interface InventoryProps {
   godowns?: Godown[];
   settings: ShopSettings;
   onSaveItem: (item: InventoryItem) => void;
+  onBulkImportItems?: (items: InventoryItem[]) => Promise<void> | void;
   onDeleteItem: (id: string) => void;
   onRestock: (
     id: string,
@@ -90,6 +93,7 @@ export const Inventory: React.FC<InventoryProps> = ({
   godowns = [],
   settings,
   onSaveItem,
+  onBulkImportItems,
   onDeleteItem,
   onRestock,
   onExecuteStockTransfer,
@@ -109,6 +113,7 @@ export const Inventory: React.FC<InventoryProps> = ({
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(initialAddModalOpen);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [viewingImeiItem, setViewingImeiItem] = useState<InventoryItem | null>(null);
   const [restockingItem, setRestockingItem] = useState<InventoryItem | null>(null);
@@ -1005,6 +1010,17 @@ export const Inventory: React.FC<InventoryProps> = ({
               >
                 <Barcode className="w-4 h-4" />
                 Barcode Generator
+              </button>
+            )}
+            {canEditPrices && onBulkImportItems && (
+              <button
+                type="button"
+                onClick={() => setIsImportModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+                title="Import Items from CSV or Excel (Vyapar / Spreadsheet)"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Import CSV / Excel
               </button>
             )}
             {canEditPrices && (
@@ -2714,6 +2730,18 @@ export const Inventory: React.FC<InventoryProps> = ({
           )}
         </div>
       )}
+      <InventoryImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        inventory={inventory}
+        godowns={godowns}
+        settings={settings}
+        onConfirmImport={async (itemsToUpsert) => {
+          if (onBulkImportItems) {
+            await onBulkImportItems(itemsToUpsert);
+          }
+        }}
+      />
     </div>
   );
 };
