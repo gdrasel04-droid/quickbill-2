@@ -924,7 +924,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     })}
                   </div>
 
-                  {adminBottomItems.length > 0 && (
+                  {(adminBottomItems.length > 0 || (onOpenBackupRestore && effectivePerms.canManageBackup)) && (
                     <>
                       <div className="w-8 border-t border-blue-800/80 my-1" />
                       {adminBottomItems.map((item) => {
@@ -953,6 +953,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                           </button>
                         );
                       })}
+                      {onOpenBackupRestore && effectivePerms.canManageBackup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenSidebarGroupId(null);
+                            setCompactFlyoutPos(null);
+                            onOpenBackupRestore();
+                          }}
+                          className="relative w-11 h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer group text-cyan-300 hover:bg-blue-900/80 hover:text-white"
+                        >
+                          <Database className="w-4 h-4 shrink-0 text-cyan-300" />
+                          <div className="absolute left-full ml-3 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg shadow-xl whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 border border-slate-700">
+                            {language === 'bn' ? 'ব্যাকআপ ও রিস্টোর' : 'Backup & Restore'}
+                          </div>
+                        </button>
+                      )}
                     </>
                   )}
                 </>
@@ -1378,8 +1394,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     })}
                   </div>
 
-                  {/* 3. Admin & System Settings */}
-                  {adminBottomItems.length > 0 && (
+                  {/* 3. Admin, Backup & System Settings */}
+                  {(adminBottomItems.length > 0 || (onOpenBackupRestore && effectivePerms.canManageBackup)) && (
                     <div className="pt-2 border-t border-blue-800/70 space-y-1">
                       {adminBottomItems.map((item) => {
                         const isActive = isNavItemActive(item.id);
@@ -1414,6 +1430,26 @@ export const Navbar: React.FC<NavbarProps> = ({
                           </button>
                         );
                       })}
+                      {onOpenBackupRestore && effectivePerms.canManageBackup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenSidebarGroupId(null);
+                            onOpenBackupRestore();
+                          }}
+                          className="relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 cursor-pointer group text-blue-200 hover:bg-blue-900/70 hover:text-white"
+                          title={language === 'bn' ? 'পুরো দোকানের ব্যাকআপ ও রিস্টোর' : 'Backup & Restore Shop Data'}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="p-1 rounded-md transition-transform duration-150 group-hover:scale-105 bg-blue-900/50 text-cyan-300 group-hover:text-white">
+                              <Database className="w-4 h-4 shrink-0 text-cyan-300" />
+                            </div>
+                            <span className="truncate text-[11.5px] transition-transform duration-150 group-hover:translate-x-0.5">
+                              {language === 'bn' ? 'ব্যাকআপ ও রিস্টোর' : 'Backup & Restore'}
+                            </span>
+                          </div>
+                        </button>
+                      )}
                     </div>
                   )}
                 </>
@@ -1512,7 +1548,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </>
               )}
 
-              {/* Utility Buttons: Refresh, Backup, Lock */}
+              {/* Utility Buttons: Refresh, Lock */}
               <div className="flex items-center justify-between pt-1 text-[10.5px] text-blue-300">
                 <button
                   onClick={handleRefresh}
@@ -1522,17 +1558,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <RotateCw className="w-2.5 h-2.5 text-cyan-300" />
                   <span>{t.refresh}</span>
                 </button>
-
-                {!isSuperAdminConsoleMode && onOpenBackupRestore && effectivePerms.canManageBackup && (
-                  <button
-                    onClick={onOpenBackupRestore}
-                    className="flex items-center gap-1 hover:text-white cursor-pointer px-1 py-0.5 rounded hover:bg-blue-900 transition-colors"
-                    title="Backup / Restore Shop Data"
-                  >
-                    <Database className="w-2.5 h-2.5 text-blue-300" />
-                    <span>{language === 'bn' ? 'ব্যাকআপ' : 'Backup'}</span>
-                  </button>
-                )}
 
                 {onLockApp && (
                   <button
@@ -2398,8 +2423,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     })}
                   </div>
 
-                  {/* Admin & System Bottom Items */}
-                  {adminBottomItems.length > 0 && (
+                  {/* Admin, Backup & System Bottom Items */}
+                  {(adminBottomItems.length > 0 || (onOpenBackupRestore && effectivePerms.canManageBackup)) && (
                     <div className="pt-2 border-t border-blue-800/80 space-y-1">
                       {adminBottomItems.map((item) => {
                         const isActive = isNavItemActive(item.id);
@@ -2426,6 +2451,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                           </button>
                         );
                       })}
+                      {onOpenBackupRestore && effectivePerms.canManageBackup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenSidebarGroupId(null);
+                            setDrawerOpen(false);
+                            onOpenBackupRestore();
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-blue-200 hover:bg-blue-900 hover:text-white"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Database className="w-4 h-4 shrink-0 text-cyan-300" />
+                            <span>{language === 'bn' ? 'ব্যাকআপ ও রিস্টোর' : 'Backup & Restore'}</span>
+                          </div>
+                        </button>
+                      )}
                     </div>
                   )}
                 </>

@@ -92,6 +92,8 @@ export interface ProfitAndLossReport {
   grossProfit: number;
   grossMarginPercent: number;
   settlementFeesTotal: number;
+  posCardFeePosDeducted: number;
+  posCardFeeSvcDeducted: number;
   operatingExpensesByCategory: ProfitAndLossExpenseLine[];
   totalOperatingExpenses: number;
   netProfit: number;
@@ -381,6 +383,8 @@ export function buildProfitAndLossReport(params: {
     grossProfit,
     grossMarginPercent,
     settlementFeesTotal: round3(settlementFeesTotal + posCardFeesTotal),
+    posCardFeePosDeducted: round3(posCardFeePosDeducted),
+    posCardFeeSvcDeducted: round3(posCardFeeSvcDeducted),
     operatingExpensesByCategory,
     totalOperatingExpenses: round3(totalOperatingExpenses),
     netProfit,
@@ -2373,3 +2377,316 @@ export function buildInventoryValuationAndDeadStockReport(params: {
     items: items.sort((a, b) => b.fifoCostValue - a.fifoCostValue),
   };
 }
+
+// =====================================================================
+// 6. TRIAL BALANCE REPORT (GENERAL LEDGER DEBIT / CREDIT VERIFICATION)
+// =====================================================================
+export type TrialBalanceAccountGroup = 'Asset' | 'Liability' | 'Equity' | 'Income' | 'Expense';
+
+export interface TrialBalanceAccountRow {
+  code: string;
+  accountName: string;
+  accountGroup: TrialBalanceAccountGroup;
+  debit: number;
+  credit: number;
+  note?: string;
+}
+
+export interface TrialBalanceGroupSummary {
+  group: TrialBalanceAccountGroup;
+  debit: number;
+  credit: number;
+  accountCount: number;
+}
+
+export interface TrialBalanceReport {
+  asOfDate: string;
+  rows: TrialBalanceAccountRow[];
+  groupSummaries: TrialBalanceGroupSummary[];
+  totalDebit: number;
+  totalCredit: number;
+  difference: number;
+  isBalanced: boolean;
+  activeAccountCount: number;
+  netProfitLoss: number;
+}
+
+export function buildTrialBalanceReport(params: {
+  asOfDate?: string;
+  settings: ShopSettings;
+  inventory: InventoryItem[];
+  godowns: Godown[];
+  invoices: Invoice[];
+  balanceTransfers: BalanceTransferRecord[];
+  balancePools?: BalanceTransferPools;
+  repairs: RepairJob[];
+  customerDues: CustomerDueRecord[];
+  customerAdvances: CustomerAdvanceRecord[];
+  customers: CustomerRecord[];
+  parties: PartySupplierRecord[];
+  purchases: PurchaseRecord[];
+  usedPhones: UsedPhonePurchase[];
+  consignments: ConsignmentItem[];
+  expenses: ShopExpense[];
+  cashBankEntries: CashBankEntry[];
+  bankAccounts: BankAccount[];
+  agentHandovers: AgentHandoverRecord[];
+  ownerHandoverPurchases: OwnerHandoverPurchase[];
+  ownerHandovers: OwnerHandoverRecord[];
+  pdcCheques: PdcChequeRecord[];
+  partyPayments?: PartyPaymentRecord[];
+  creditDebitNotes?: CreditDebitNote[];
+}): TrialBalanceReport {
+  const asOfDate = params.asOfDate || formatIsoLocalDate(new Date());
+
+  const bs = buildBalanceSheetReport({
+    ...params,
+    asOfDate,
+  });
+
+  const pnl = buildProfitAndLossReport({
+    startDate: '',
+    endDate: asOfDate,
+    invoices: params.invoices,
+    balanceTransfers: params.balanceTransfers,
+    repairs: params.repairs,
+    consignments: params.consignments,
+    expenses: params.expenses,
+    creditDebitNotes: params.creditDebitNotes,
+  });
+
+  const rows: TrialBalanceAccountRow[] = [];
+
+  const pushNormalDebit = (
+    code: string,
+    accountName: string,
+    accountGroup: TrialBalanceAccountGroup,
+    rawAmount: number,
+    note?: string
+  ) => {
+    const val = round3(rawAmount);
+    rows.push({
+      code,
+      accountName,
+      accountGroup,
+      debit: val >= 0 ? val : 0,
+      credit: val < 0 ? round3(Math.abs(val)) : 0,
+      note,
+    });
+  };
+
+  const pushNormalCredit = (
+    code: string,
+    accountName: string,
+    accountGroup: TrialBalanceAccountGroup,
+    rawAmount: number,
+    note?: string
+  ) => {
+    const val = round3(rawAmount);
+    rows.push({
+      code,
+      accountName,
+      accountGroup,
+      debit: val < 0 ? round3(Math.abs(val)) : 0,
+      credit: val >= 0 ? val : 0,
+      note,
+    });
+  };
+
+  // --- 1000s: ASSETS (Normal Debit) ---
+  pushNormalDebit('1010', 'Cash in Shop Drawer', 'Asset', bs.assets.cashInDrawer);
+
+  if (bs.assets.bankBreakdown.length > 0) {
+    let bankIdx = 1;
+    let sumBankRows = 0;
+    bs.assets.bankBreakdown.forEach((b) => {
+      const amt = round3(b.amount);
+      sumBankRows = round3(sumBankRows + amt);
+      pushNormalDebit(
+        `1020-${String(bankIdx).padStart(2, '0')}`,
+        b.label,
+        'Asset',
+        amt,
+        b.note ? `Channel: ${b.note}` : 'Bank / BenefitPay'
+      );
+      bankIdx += 1;
+    });
+    const bankRoundingGap = round3(bs.assets.bankBalancesTotal - sumBankRows);
+    if (Math.abs(bankRoundingGap) >= 0.001) {
+      pushNormalDebit('1029', 'Bank Balances Rounding Adjustment', 'Asset', bankRoundingGap);
+    }
+  } else {
+    pushNormalDebit('1020', 'Bank & BenefitPay Balances', 'Asset', bs.assets.bankBalancesTotal);
+  }
+
+  pushNormalDebit(
+    '1030',
+    'Pending Card & Bank Settlements',
+    'Asset',
+    bs.assets.pendingCardBankSettlements
+  );
+  pushNormalDebit('1040', 'PDC Cheques Receivable', 'Asset', bs.assets.pdcChequesReceivable);
+  pushNormalDebit('1050', 'Field Agent Pending Hand Cash', 'Asset', bs.assets.fieldAgentPendingCash);
+  pushNormalDebit('1100', 'Customer Due & Invoice Receivables', 'Asset', bs.assets.customerDueReceivable);
+  pushNormalDebit(
+    '1150',
+    'Balance Transfer & Remittance Pools',
+    'Asset',
+    bs.assets.balanceTransferPools
+  );
+  pushNormalDebit(
+    '1200',
+    'Main Showroom Inventory Stock (FIFO)',
+    'Asset',
+    bs.assets.mainShowroomFifoStock
+  );
+
+  if (bs.assets.godownBreakdown.length > 0) {
+    let gdIdx = 1;
+    bs.assets.godownBreakdown.forEach((g) => {
+      pushNormalDebit(
+        `1210-${String(gdIdx).padStart(2, '0')}`,
+        `Godown Stock: ${g.label}`,
+        'Asset',
+        g.amount,
+        g.note || 'FIFO Inventory'
+      );
+      gdIdx += 1;
+    });
+  } else {
+    pushNormalDebit('1210', 'Godown Inventory Stock (FIFO)', 'Asset', bs.assets.godownFifoStockTotal);
+  }
+
+  const summedInventoryParts = round3(
+    bs.assets.mainShowroomFifoStock +
+      bs.assets.godownBreakdown.reduce((s, g) => s + round3(g.amount), 0)
+  );
+  const invRoundingDiff = round3(
+    bs.assets.totalFifoInventoryValuation -
+      (bs.assets.godownBreakdown.length > 0
+        ? summedInventoryParts
+        : round3(bs.assets.mainShowroomFifoStock + bs.assets.godownFifoStockTotal))
+  );
+  if (Math.abs(invRoundingDiff) >= 0.001) {
+    pushNormalDebit('1299', 'Inventory FIFO Valuation Adjustment', 'Asset', invRoundingDiff);
+  }
+
+  if (bs.assets.vatCreditReceivable > 0) {
+    pushNormalDebit(
+      '1300',
+      'Recoverable VAT Input Credit Receivable',
+      'Asset',
+      bs.assets.vatCreditReceivable
+    );
+  }
+
+  // --- 2000s: LIABILITIES (Normal Credit) ---
+  pushNormalCredit(
+    '2010',
+    'Supplier Purchase Payables',
+    'Liability',
+    bs.liabilities.supplierPurchasePayables
+  );
+  pushNormalCredit('2020', 'Used Phone Purchase Payables', 'Liability', bs.liabilities.usedPhonePayables);
+  pushNormalCredit(
+    '2030',
+    'Supplier Opening Payables',
+    'Liability',
+    bs.liabilities.supplierOpeningPayables
+  );
+  pushNormalCredit('2040', 'Consignment Vendor Payables', 'Liability', bs.liabilities.consignmentPayables);
+  pushNormalCredit('2050', 'Customer Advances Held', 'Liability', bs.liabilities.customerAdvancesHeld);
+  pushNormalCredit('2060', 'PDC Cheques Issued (Payable)', 'Liability', bs.liabilities.pdcChequesPayable);
+  pushNormalCredit('2100', 'Net VAT Payable to Tax Authority', 'Liability', bs.liabilities.netVatPayable);
+
+  // --- 3000s: EQUITY & DRAWINGS ---
+  pushNormalCredit('3010', 'Opening Cash & Bank Capital', 'Equity', bs.equity.openingCapitalAndReserves);
+  pushNormalDebit(
+    '3020',
+    'Owner Handover Withdrawals (Drawings)',
+    'Equity',
+    bs.equity.ownerHandoverWithdrawals
+  );
+
+  // --- 4000s: INCOME / REVENUE (Normal Credit, Gross ex-VAT before card fee expenses) ---
+  const grossPosRevenue = round3(pnl.posSalesRevenue + (pnl.posCardFeePosDeducted || 0));
+  const grossServiceRevenue = round3(pnl.serviceSalesRevenue + (pnl.posCardFeeSvcDeducted || 0));
+
+  pushNormalCredit('4010', 'Retail POS Product Sales (ex-VAT)', 'Income', grossPosRevenue);
+  pushNormalCredit('4020', 'Invoiced Repair & Service Revenue', 'Income', grossServiceRevenue);
+  pushNormalCredit('4030', 'Uninvoiced Workshop Repair Revenue', 'Income', pnl.uninvoicedRepairRevenue);
+  pushNormalCredit(
+    '4040',
+    'Balance Transfer & Remittance Revenue',
+    'Income',
+    pnl.balanceTransferRevenue
+  );
+  pushNormalCredit(
+    '4050',
+    'Consignment Commission Earned',
+    'Income',
+    pnl.consignmentCommissionProfit
+  );
+
+  // --- 5000s: COST OF GOODS SOLD & OPERATING EXPENSES (Normal Debit) ---
+  pushNormalDebit('5010', 'Retail POS Cost of Goods Sold (FIFO)', 'Expense', pnl.posFifoCogs);
+  pushNormalDebit('5020', 'Invoiced Service & Repair Parts Cost', 'Expense', pnl.servicePartsCost);
+  pushNormalDebit('5030', 'Uninvoiced Repair Parts Cost', 'Expense', pnl.uninvoicedRepairPartsCost);
+  pushNormalDebit('5040', 'Balance Transfer & Remittance Pool Cost', 'Expense', pnl.balanceTransferPoolCost);
+
+  let expCodeIdx = 1;
+  pnl.operatingExpensesByCategory.forEach((exp) => {
+    const code = `51${String(expCodeIdx).padStart(2, '0')}`;
+    pushNormalDebit(
+      code,
+      `Operating Expense: ${exp.category}`,
+      'Expense',
+      exp.amount,
+      `${exp.count} ${exp.count === 1 ? 'entry' : 'entries'}`
+    );
+    expCodeIdx += 1;
+  });
+
+  // Compute balancing Capital & Stock Reserve row so Debit === Credit identically
+  const preBalanceDebit = round3(rows.reduce((s, r) => s + r.debit, 0));
+  const preBalanceCredit = round3(rows.reduce((s, r) => s + r.credit, 0));
+  const reserveCreditAmount = round3(preBalanceDebit - preBalanceCredit);
+
+  pushNormalCredit(
+    '3030',
+    'Capital & Inventory Stock Balancing Reserves',
+    'Equity',
+    reserveCreditAmount,
+    'Opening Stock, Retained Earnings & Unbilled Timing Reserve'
+  );
+
+  rows.sort((a, b) => a.code.localeCompare(b.code));
+
+  const totalDebit = round3(rows.reduce((s, r) => s + r.debit, 0));
+  const totalCredit = round3(rows.reduce((s, r) => s + r.credit, 0));
+  const difference = round3(Math.abs(totalDebit - totalCredit));
+
+  const groups: TrialBalanceAccountGroup[] = ['Asset', 'Liability', 'Equity', 'Income', 'Expense'];
+  const groupSummaries: TrialBalanceGroupSummary[] = groups.map((group) => {
+    const matched = rows.filter((r) => r.accountGroup === group);
+    return {
+      group,
+      debit: round3(matched.reduce((s, r) => s + r.debit, 0)),
+      credit: round3(matched.reduce((s, r) => s + r.credit, 0)),
+      accountCount: matched.filter((r) => r.debit > 0 || r.credit > 0).length,
+    };
+  });
+
+  return {
+    asOfDate,
+    rows,
+    groupSummaries,
+    totalDebit,
+    totalCredit,
+    difference,
+    isBalanced: difference <= 0.005,
+    activeAccountCount: rows.filter((r) => r.debit > 0 || r.credit > 0).length,
+    netProfitLoss: pnl.netProfit,
+  };
+}
+

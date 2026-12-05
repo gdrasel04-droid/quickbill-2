@@ -92,28 +92,56 @@ export const downloadBackupFile = (
   // Ensure active custom logo & payment QR are preserved in settings (strictly scoped to active shop)
   const customLogo = getStoredCustomLogo();
   const baseDefaults = getDefaultBaseSettingsForCurrentShop();
-  const isMainShop = getActiveStorageShopId() === DEFAULT_MAIN_SHOP_ID;
   const rawSettingsLogo = typeof settings.logoUrl === 'string' ? settings.logoUrl.trim() : '';
-  const sanitizedSettingsLogo = !isMainShop && rawSettingsLogo === '/logo.jpg' ? '' : rawSettingsLogo;
+  const resolvedLogoUrl =
+    rawSettingsLogo && rawSettingsLogo !== '/quick-bill-logo.png'
+      ? rawSettingsLogo
+      : customLogo || rawSettingsLogo || baseDefaults.logoUrl;
+  const resolvedWarrantyPolicy =
+    typeof settings.warrantyPolicy === 'string'
+      ? settings.warrantyPolicy
+      : typeof settings.defaultTerms === 'string'
+      ? settings.defaultTerms
+      : '';
   const exportSettings: ShopSettings = {
     ...baseDefaults,
     ...settings,
-    logoUrl:
-      sanitizedSettingsLogo &&
-      sanitizedSettingsLogo !== '/logo.jpg' &&
-      sanitizedSettingsLogo !== '/quick-bill-logo.png'
-        ? sanitizedSettingsLogo
-        : customLogo || sanitizedSettingsLogo || baseDefaults.logoUrl,
+    shopName: (settings.shopName || baseDefaults.shopName || '').trim(),
+    address: (settings.address ?? baseDefaults.address ?? '').trim(),
+    phone: (settings.phone ?? baseDefaults.phone ?? '').trim(),
+    logoUrl: resolvedLogoUrl,
     logoSizePx: typeof settings.logoSizePx === 'number' ? settings.logoSizePx : 48,
     paymentQrUrl: settings.paymentQrUrl || '',
     paymentQrSizePx: typeof settings.paymentQrSizePx === 'number' ? settings.paymentQrSizePx : 64,
     paymentQrLabel: settings.paymentQrLabel || 'Scan To Pay',
+    warrantyPolicy: resolvedWarrantyPolicy,
+    defaultTerms: resolvedWarrantyPolicy,
+    invoiceFooterNote:
+      typeof settings.invoiceFooterNote === 'string'
+        ? settings.invoiceFooterNote
+        : baseDefaults.invoiceFooterNote || '',
   };
 
-  const backupPayload: ShopBackupData & { categories: string[] } = {
+  const backupPayload: ShopBackupData & {
+    categories: string[];
+    shopProfile?: {
+      shopName: string;
+      address: string;
+      phone: string;
+      logoUrl: string;
+      currency: string;
+    };
+  } = {
     version: 2,
     appName: 'Quick BILL-2 POS Management System',
     exportedAt: new Date().toISOString(),
+    shopProfile: {
+      shopName: exportSettings.shopName,
+      address: exportSettings.address,
+      phone: exportSettings.phone,
+      logoUrl: exportSettings.logoUrl || '',
+      currency: exportSettings.currency,
+    },
     settings: exportSettings,
     categories: allCategories,
     inventory: inventory.map((item) => ({
@@ -204,6 +232,9 @@ export interface BackupValidationResult {
     customersCount?: number;
     cashClosingsCount?: number;
     shopName: string;
+    shopAddress?: string;
+    shopPhone?: string;
+    logoUrl?: string;
     currency: string;
     hasCustomLogo: boolean;
     exportedAt?: string;
@@ -304,7 +335,10 @@ export const parseAndValidateBackup = (jsonString: string): BackupValidationResu
   // Check if at least one data entity is present
   const hasInventory = rawInventory.length > 0;
   const hasInvoices = rawInvoices.length > 0;
-  const hasSettings = Boolean(rawSettings && (rawSettings.shopName || rawSettings.phone));
+  const hasSettings = Boolean(
+    rawSettings &&
+      (rawSettings.shopName || rawSettings.phone || rawSettings.address || rawSettings.logoUrl)
+  );
   const hasExpenses = rawExpenses.length > 0;
   const hasTransfers = rawTransfers.length > 0;
   const hasRepairs = rawRepairs.length > 0;
@@ -582,20 +616,50 @@ export const parseAndValidateBackup = (jsonString: string): BackupValidationResu
         }
       : DEFAULT_BALANCE_POOLS;
 
-  // Sanitize settings, retaining custom logo, crNumber, warranty policies (strictly scoped to active shop)
+  // Sanitize settings, retaining complete shop branding (logo, name, address, phone, CR/VAT, warranty policy)
   const restoreBaseDefaults = getDefaultBaseSettingsForCurrentShop();
-  const isRestoreMainShop = getActiveStorageShopId() === DEFAULT_MAIN_SHOP_ID;
-  const rawRestoredLogo = rawSettings && typeof rawSettings.logoUrl === 'string' ? rawSettings.logoUrl.trim() : '';
-  const sanitizedRestoredLogo =
-    !isRestoreMainShop && rawRestoredLogo === '/logo.jpg' ? '' : rawRestoredLogo;
+  const rawRestoredLogo =
+    rawSettings && typeof rawSettings.logoUrl === 'string'
+      ? rawSettings.logoUrl.trim()
+      : parsed.shopProfile && typeof parsed.shopProfile.logoUrl === 'string'
+      ? parsed.shopProfile.logoUrl.trim()
+      : '';
+  const restoredWarrantyPolicy =
+    rawSettings && typeof rawSettings.warrantyPolicy === 'string'
+      ? rawSettings.warrantyPolicy
+      : rawSettings && typeof rawSettings.defaultTerms === 'string'
+      ? rawSettings.defaultTerms
+      : restoreBaseDefaults.warrantyPolicy;
   const finalSettings: ShopSettings = rawSettings
     ? {
         ...restoreBaseDefaults,
         ...rawSettings,
-        logoUrl: sanitizedRestoredLogo || restoreBaseDefaults.logoUrl,
-        warrantyPolicy: rawSettings.warrantyPolicy || rawSettings.defaultTerms || restoreBaseDefaults.warrantyPolicy,
+        shopName:
+          typeof rawSettings.shopName === 'string' && rawSettings.shopName.trim()
+            ? rawSettings.shopName.trim()
+            : typeof parsed.shopProfile?.shopName === 'string' && parsed.shopProfile.shopName.trim()
+            ? parsed.shopProfile.shopName.trim()
+            : restoreBaseDefaults.shopName,
+        address:
+          typeof rawSettings.address === 'string'
+            ? rawSettings.address
+            : typeof parsed.shopProfile?.address === 'string'
+            ? parsed.shopProfile.address
+            : restoreBaseDefaults.address,
+        phone:
+          typeof rawSettings.phone === 'string'
+            ? rawSettings.phone
+            : typeof parsed.shopProfile?.phone === 'string'
+            ? parsed.shopProfile.phone
+            : restoreBaseDefaults.phone,
+        logoUrl: rawRestoredLogo || restoreBaseDefaults.logoUrl,
+        warrantyPolicy: restoredWarrantyPolicy,
+        defaultTerms: restoredWarrantyPolicy,
         crNumber: rawSettings.crNumber ?? restoreBaseDefaults.crNumber,
-        invoiceFooterNote: rawSettings.invoiceFooterNote || restoreBaseDefaults.invoiceFooterNote,
+        invoiceFooterNote:
+          typeof rawSettings.invoiceFooterNote === 'string'
+            ? rawSettings.invoiceFooterNote
+            : restoreBaseDefaults.invoiceFooterNote,
       }
     : restoreBaseDefaults;
 
@@ -1005,6 +1069,9 @@ export const parseAndValidateBackup = (jsonString: string): BackupValidationResu
       ...(sanitizedCustomers !== undefined ? { customersCount: sanitizedCustomers.length } : {}),
       ...(sanitizedCashClosings !== undefined ? { cashClosingsCount: sanitizedCashClosings.length } : {}),
       shopName: finalSettings.shopName,
+      shopAddress: finalSettings.address || '',
+      shopPhone: finalSettings.phone || '',
+      logoUrl: finalSettings.logoUrl || '',
       currency: finalSettings.currency,
       hasCustomLogo: Boolean(
         finalSettings.logoUrl &&

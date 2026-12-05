@@ -22,7 +22,12 @@ import {
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
 import { AppUserAccount, AuthSession, ShopSettings, ShopTenant } from '../types';
-import { SUPER_ADMIN_EMAIL, authenticateAppUser, authenticateByGoogleEmail } from '../utils/rbac';
+import {
+  SUPER_ADMIN_EMAIL,
+  authenticateAppUser,
+  authenticateByGoogleEmail,
+  saveSuperAdminLocalPasswordHash,
+} from '../utils/rbac';
 import {
   auth,
   isBrowserOnline,
@@ -352,34 +357,49 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
       users: effectiveUsers,
     });
 
-    let firebaseLinked = Boolean(auth.currentUser);
-    let firebaseUidFromBoot = auth.currentUser?.uid || '';
+    const currentSignedEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+    let firebaseLinked = Boolean(
+      auth.currentUser && (!rawId.includes('@') || currentSignedEmail === rawId.toLowerCase())
+    );
+    let firebaseUidFromBoot = firebaseLinked ? auth.currentUser?.uid || '' : '';
 
-    // Brand-new device / cleared localStorage: sign into Firebase Auth strictly (NO auto-registration),
-    // then fetch scoped shop/user directory and verify RBAC account status.
+    // Brand-new device / cleared localStorage / updated Cloud password:
+    // Verify strictly against Firebase Auth (NO auto-registration), fetch scoped directory,
+    // and enforce full RBAC authorization checks.
     if (!authResult.ok && isBrowserOnline() && rawId.includes('@') && enteredPwd.length >= 6) {
       const cleanEmail = rawId.toLowerCase();
       const fbCheck = await syncFirebaseAuthOnLogin(cleanEmail, enteredPwd, undefined, {
         allowAutoProvision: false,
       });
       if (fbCheck.linked) {
-        firebaseLinked = true;
-        firebaseUidFromBoot = fbCheck.uid || '';
-        const boot = await fetchAuthBootstrapForSignedInUser(
-          cleanEmail,
-          cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()
-        );
-        effectiveShops = mergeByIdSafe(effectiveShops, boot.shops);
-        effectiveUsers = mergeByIdSafe(effectiveUsers, boot.users);
-        authResult = authenticateAppUser({
-          identifier: rawId,
-          password: enteredPwd,
-          shops: effectiveShops,
-          users: effectiveUsers,
-        });
-        if (!authResult.ok) {
-          await signOutFirebaseAuth();
-          firebaseLinked = false;
+        const verifiedEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+        if (!verifiedEmail || verifiedEmail === cleanEmail) {
+          firebaseLinked = true;
+          firebaseUidFromBoot = fbCheck.uid || '';
+          const boot = await fetchAuthBootstrapForSignedInUser(
+            cleanEmail,
+            cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()
+          );
+          effectiveShops = mergeByIdSafe(effectiveShops, boot.shops);
+          effectiveUsers = mergeByIdSafe(effectiveUsers, boot.users);
+          authResult = authenticateAppUser({
+            identifier: rawId,
+            password: enteredPwd,
+            shops: effectiveShops,
+            users: effectiveUsers,
+            firebaseVerified: true,
+          });
+          if (
+            authResult.ok &&
+            authResult.session?.roleType === 'super_admin' &&
+            cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase()
+          ) {
+            saveSuperAdminLocalPasswordHash(enteredPwd);
+          }
+          if (!authResult.ok) {
+            await signOutFirebaseAuth();
+            firebaseLinked = false;
+          }
         }
       }
     }
@@ -401,6 +421,12 @@ export const LoginOverlay: React.FC<LoginOverlayProps> = ({
           if (fbRes.linked && fbRes.uid) {
             firebaseLinked = true;
             firebaseUidFromBoot = fbRes.uid;
+            if (
+              sessionToApply.roleType === 'super_admin' &&
+              loginEmail.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
+            ) {
+              saveSuperAdminLocalPasswordHash(enteredPwd);
+            }
           } else if (fbRes.alreadyExists) {
             setResetEmailTarget(loginEmail.toLowerCase());
             setError(

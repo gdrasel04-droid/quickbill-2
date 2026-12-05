@@ -358,11 +358,36 @@ export function verifyPassword(plainPassword: string, storedHash: string): boole
 }
 
 const SUPER_ADMIN_PASSWORD_HASH = hashPassword(SUPER_ADMIN_EXPECTED_DIGEST, SUPER_ADMIN_SALT);
+const SUPER_ADMIN_LOCAL_VERIFIER_KEY = 'quickbill_sa_local_hash_v1';
+
+export function saveSuperAdminLocalPasswordHash(plainPassword: string): void {
+  const trimmed = (plainPassword || '').trim();
+  if (!trimmed || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      SUPER_ADMIN_LOCAL_VERIFIER_KEY,
+      hashPassword(trimmed, SUPER_ADMIN_SALT)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function verifySuperAdminCredentials(email: string, password: string): boolean {
   const normalizedEmail = email.trim().toLowerCase();
   if (normalizedEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) return false;
-  return verifyPassword(password.trim(), SUPER_ADMIN_PASSWORD_HASH);
+  const trimmed = password.trim();
+  try {
+    if (typeof window !== 'undefined') {
+      const syncedHash = localStorage.getItem(SUPER_ADMIN_LOCAL_VERIFIER_KEY);
+      if (syncedHash && syncedHash.startsWith('sha256$')) {
+        return verifyPassword(trimmed, syncedHash);
+      }
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return verifyPassword(trimmed, SUPER_ADMIN_PASSWORD_HASH);
 }
 
 export function normalizeShop1TenantEmail(tenant: ShopTenant): ShopTenant {
@@ -628,8 +653,9 @@ export function authenticateAppUser(params: {
   shops: ShopTenant[];
   users: AppUserAccount[];
   preferredShopId?: string;
+  firebaseVerified?: boolean;
 }): LoginAuthResult {
-  const { identifier, password, shops, users, preferredShopId } = params;
+  const { identifier, password, shops, users, preferredShopId, firebaseVerified } = params;
   const rawIdentifier = identifier.trim();
   const normalizedId = rawIdentifier.toLowerCase();
   const enteredPassword = password.trim();
@@ -646,7 +672,7 @@ export function authenticateAppUser(params: {
 
   // 1. Super Admin verification (quickbill202@gmail.com)
   if (normalizedId === SUPER_ADMIN_EMAIL.toLowerCase()) {
-    if (verifySuperAdminCredentials(normalizedId, enteredPassword)) {
+    if (firebaseVerified === true || verifySuperAdminCredentials(normalizedId, enteredPassword)) {
       const targetShop =
         (preferredShopId && effectiveShops.find((s) => s.id === preferredShopId)) ||
         effectiveShops.find((s) => s.id === DEFAULT_MAIN_SHOP_ID) ||
@@ -680,7 +706,11 @@ export function authenticateAppUser(params: {
     });
 
     if (matchedUsers.length > 0) {
-      const passwordMatchedUser = matchedUsers.find((u) => verifyPassword(enteredPassword, u.passwordHash));
+      const passwordMatchedUser =
+        matchedUsers.find((u) => verifyPassword(enteredPassword, u.passwordHash)) ||
+        (firebaseVerified === true
+          ? matchedUsers.find((u) => (u.email || '').trim().toLowerCase() === normalizedId)
+          : undefined);
       if (!passwordMatchedUser) {
         return { ok: false, error: 'Incorrect password for this account.' };
       }
@@ -744,13 +774,18 @@ export function authenticateAppUser(params: {
   const mainShop = effectiveShops.find((s) => s.id === DEFAULT_MAIN_SHOP_ID);
   if (
     !shop1CustomAdminExists &&
-    isLegacyMasterPasscode &&
-    (!normalizedId || normalizedId === (mainShop?.ownerEmail || '').toLowerCase() || normalizedId === 'bulbul_main')
+    mainShop &&
+    ((firebaseVerified === true &&
+      (mainShop.ownerEmail || '').trim().toLowerCase() === normalizedId) ||
+      (isLegacyMasterPasscode &&
+        (!normalizedId ||
+          normalizedId === (mainShop.ownerEmail || '').toLowerCase() ||
+          normalizedId === 'bulbul_main')))
   ) {
-    if (mainShop && mainShop.status !== 'active') {
+    if (mainShop.status !== 'active') {
       return { ok: false, error: `Shop "${mainShop.shopName}" is currently suspended.` };
     }
-    if (mainShop && isShopLicenseExpired(mainShop)) {
+    if (isShopLicenseExpired(mainShop)) {
       return { ok: false, error: formatLicenseExpiryNotice(mainShop) };
     }
     return {

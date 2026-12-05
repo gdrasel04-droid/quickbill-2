@@ -1313,8 +1313,8 @@ export const Reports: React.FC<ReportsProps> = ({
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
             <span>
               {isBn
-                ? 'অ্যাকাউন্টিং ও অডিট রিপোর্ট (P&L · ব্যালেন্স শিট · ডে-বুক)'
-                : 'Accounting & Audit Reports (P&L · Balance Sheet · Day Book · Ledger · Stock)'}
+                ? 'অ্যাকাউন্টিং ও অডিট রিপোর্ট (P&L · ব্যালেন্স শিট · ট্রায়াল ব্যালেন্স · ডে-বুক)'
+                : 'Accounting & Audit Reports (P&L · Balance Sheet · Trial Balance · Day Book · Ledger · Stock)'}
             </span>
           </button>
         </div>

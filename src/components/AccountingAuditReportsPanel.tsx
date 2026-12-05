@@ -5,6 +5,8 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CheckCircle2,
+  ClipboardCheck,
   Download,
   FileSpreadsheet,
   Landmark,
@@ -46,12 +48,14 @@ import {
 import { getShopCountryLabels } from '../utils/helpers';
 import {
   DayBookEntryCategory,
+  TrialBalanceAccountGroup,
   buildBalanceSheetReport,
   buildDayBookEntries,
   buildInventoryValuationAndDeadStockReport,
   buildPartyDirectory,
   buildPartyLedgerStatement,
   buildProfitAndLossReport,
+  buildTrialBalanceReport,
 } from '../utils/accountingReports';
 import { formatIsoLocalDate } from '../utils/calculations';
 import { exportWorkbookToExcel } from '../utils/excelExport';
@@ -86,7 +90,13 @@ export interface AccountingAuditReportsPanelProps {
   creditDebitNotes?: CreditDebitNote[];
 }
 
-type AuditSubReport = 'pnl' | 'balance_sheet' | 'day_book' | 'party_ledger' | 'inventory_valuation';
+type AuditSubReport =
+  | 'pnl'
+  | 'balance_sheet'
+  | 'trial_balance'
+  | 'day_book'
+  | 'party_ledger'
+  | 'inventory_valuation';
 
 const DAYBOOK_CATEGORY_OPTIONS: { id: 'all' | DayBookEntryCategory; label: string }[] = [
   { id: 'all', label: 'All Types' },
@@ -151,6 +161,12 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
 
   // 2. Balance Sheet Controls
   const [bsAsOfDate, setBsAsOfDate] = useState<string>(todayIso);
+
+  // 2b. Trial Balance Controls
+  const [tbAsOfDate, setTbAsOfDate] = useState<string>(todayIso);
+  const [tbGroupFilter, setTbGroupFilter] = useState<'all' | TrialBalanceAccountGroup>('all');
+  const [tbHideZeroRows, setTbHideZeroRows] = useState<boolean>(true);
+  const [tbSearch, setTbSearch] = useState<string>('');
 
   // 3. Day Book Controls
   const [dbStartDate, setDbStartDate] = useState<string>(todayIso);
@@ -246,6 +262,75 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
       creditDebitNotes,
     ]
   );
+
+  const trialBalance = useMemo(
+    () =>
+      buildTrialBalanceReport({
+        asOfDate: tbAsOfDate,
+        settings,
+        inventory,
+        godowns,
+        invoices,
+        balanceTransfers,
+        balancePools,
+        repairs,
+        customerDues,
+        customerAdvances,
+        customers,
+        parties,
+        purchases,
+        usedPhones,
+        consignments,
+        expenses,
+        cashBankEntries,
+        bankAccounts,
+        agentHandovers,
+        ownerHandoverPurchases,
+        ownerHandovers,
+        pdcCheques,
+        partyPayments,
+        creditDebitNotes,
+      }),
+    [
+      tbAsOfDate,
+      settings,
+      inventory,
+      godowns,
+      invoices,
+      balanceTransfers,
+      balancePools,
+      repairs,
+      customerDues,
+      customerAdvances,
+      customers,
+      parties,
+      purchases,
+      usedPhones,
+      consignments,
+      expenses,
+      cashBankEntries,
+      bankAccounts,
+      agentHandovers,
+      ownerHandoverPurchases,
+      ownerHandovers,
+      pdcCheques,
+      partyPayments,
+      creditDebitNotes,
+    ]
+  );
+
+  const visibleTrialBalanceRows = useMemo(() => {
+    const q = tbSearch.trim().toLowerCase();
+    return trialBalance.rows.filter((r) => {
+      if (tbHideZeroRows && r.debit === 0 && r.credit === 0) return false;
+      if (tbGroupFilter !== 'all' && r.accountGroup !== tbGroupFilter) return false;
+      if (q) {
+        const hay = `${r.code} ${r.accountName} ${r.accountGroup} ${r.note || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [trialBalance.rows, tbHideZeroRows, tbGroupFilter, tbSearch]);
 
   const rawDayBookEntries = useMemo(
     () =>
@@ -641,6 +726,108 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
     ]);
   };
 
+  // 2b. Trial Balance Export
+  const exportTrialBalancePdf = () => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    buildPdfHeader(
+      doc,
+      'TRIAL BALANCE STATEMENT',
+      `As Of Date: ${trialBalance.asOfDate} | Status: ${
+        trialBalance.isBalanced ? 'BALANCED (DR = CR)' : `DIFF ${trialBalance.difference.toFixed(3)}`
+      }`
+    );
+    const exportRows = visibleTrialBalanceRows.length > 0 ? visibleTrialBalanceRows : trialBalance.rows;
+    autoTable(doc, {
+      startY: 31,
+      theme: 'grid',
+      headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold', fontSize: 8.5 },
+      styles: { fontSize: 8, cellPadding: 2.3 },
+      columnStyles: {
+        0: { cellWidth: 18, fontStyle: 'bold' },
+        2: { cellWidth: 22 },
+        3: { halign: 'right', fontStyle: 'bold' },
+        4: { halign: 'right', fontStyle: 'bold' },
+      },
+      head: [['Code', 'Account Head / Ledger', 'Group', `Debit (${currency})`, `Credit (${currency})`]],
+      body: [
+        ...exportRows.map((r) => [
+          r.code,
+          sanitizePdfText(r.accountName),
+          r.accountGroup,
+          r.debit > 0 ? r.debit.toFixed(3) : '-',
+          r.credit > 0 ? r.credit.toFixed(3) : '-',
+        ]),
+        [
+          '',
+          `GRAND TOTAL (${trialBalance.isBalanced ? 'BALANCED' : 'UNBALANCED'})`,
+          '',
+          trialBalance.totalDebit.toFixed(3),
+          trialBalance.totalCredit.toFixed(3),
+        ],
+      ],
+    });
+    const y2 = ((doc as any).lastAutoTable?.finalY || 140) + 6;
+    autoTable(doc, {
+      startY: y2,
+      theme: 'grid',
+      headStyles: { fillColor: [30, 58, 138], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right', fontStyle: 'bold' },
+        3: { halign: 'right', fontStyle: 'bold' },
+      },
+      head: [['Account Group', 'Active Heads', `Total Debit (${currency})`, `Total Credit (${currency})`]],
+      body: trialBalance.groupSummaries.map((g) => [
+        g.group,
+        g.accountCount,
+        g.debit.toFixed(3),
+        g.credit.toFixed(3),
+      ]),
+    });
+    doc.save(`Trial-Balance-${trialBalance.asOfDate}.pdf`);
+  };
+
+  const exportTrialBalanceExcel = () => {
+    const exportRows = visibleTrialBalanceRows.length > 0 ? visibleTrialBalanceRows : trialBalance.rows;
+    exportWorkbookToExcel(`Trial-Balance-${trialBalance.asOfDate}`, [
+      {
+        name: 'Trial Balance',
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Trial Balance Statement`,
+        subtitle: `As Of Date: ${trialBalance.asOfDate} | Status: ${
+          trialBalance.isBalanced ? 'BALANCED (DR = CR)' : 'UNBALANCED'
+        }`,
+        headers: ['Account Code', 'Account Head', 'Account Group', `Debit (${currency})`, `Credit (${currency})`, 'Notes'],
+        rows: exportRows.map((r) => [
+          r.code,
+          r.accountName,
+          r.accountGroup,
+          r.debit,
+          r.credit,
+          r.note || '',
+        ]),
+        summaryRows: [
+          ['', 'GRAND TOTAL (ALL ACCOUNTS)', '', trialBalance.totalDebit, trialBalance.totalCredit, trialBalance.isBalanced ? 'Balanced (DR = CR)' : `Diff: ${trialBalance.difference.toFixed(3)}`],
+        ],
+      },
+      {
+        name: 'Group Summary',
+        title: `${settings.shopName || 'Quick Line Phone Accessories'} - Trial Balance Group Summary`,
+        subtitle: `As Of Date: ${trialBalance.asOfDate}`,
+        headers: ['Account Group', 'Active Accounts', `Total Debit (${currency})`, `Total Credit (${currency})`],
+        rows: trialBalance.groupSummaries.map((g) => [
+          g.group,
+          g.accountCount,
+          g.debit,
+          g.credit,
+        ]),
+        summaryRows: [
+          ['TOTAL', trialBalance.activeAccountCount, trialBalance.totalDebit, trialBalance.totalCredit],
+        ],
+      },
+    ]);
+  };
+
   // 3. Day Book Export
   const exportDayBookPdf = () => {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -880,6 +1067,7 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
               ? [
                   { id: 'pnl' as const, label: isBn ? 'লাভ-ক্ষতি (P&L)' : 'Profit & Loss Statement', icon: TrendingUp },
                   { id: 'balance_sheet' as const, label: isBn ? 'ব্যালেন্স শিট' : 'Balance Sheet', icon: Scale },
+                  { id: 'trial_balance' as const, label: isBn ? 'ট্রায়াল ব্যালেন্স (রেওয়ামিল)' : 'Trial Balance', icon: ClipboardCheck },
                 ]
               : []),
             { id: 'day_book' as const, label: isBn ? 'দৈনিক ডে-বুক' : 'Day Book', icon: BookOpen },
@@ -1267,6 +1455,319 @@ export const AccountingAuditReportsPanel: React.FC<AccountingAuditReportsPanelPr
                   <span className="font-mono">{formatCurrency(balanceSheet.totalLiabilitiesAndEquity, currency)}</span>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2b. TRIAL BALANCE (DEBIT / CREDIT AUDIT) */}
+      {activeTab === 'trial_balance' && canViewProfitCost && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                {isBn
+                  ? 'ট্রায়াল ব্যালেন্স / রেওয়ামিল (Trial Balance Statement)'
+                  : 'Trial Balance Statement (Debit & Credit Audit)'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {isBn
+                  ? 'ক্যাশ, ব্যাংক, ইনভেন্টরি স্টক, বাকি-পাওনা, মূলধন, বিক্রি ও খরচের মোট ডেবিট এবং ক্রেডিট সমান আছে কিনা যাচাই করুন।'
+                  : 'Verifies that total Debit balances equal total Credit balances across Cash, Banks, FIFO Stock, Receivables, Payables, Capital, Revenue, COGS & Expenses.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="font-semibold text-slate-600">
+                {isBn ? 'তারিখ পর্যন্ত:' : 'As Of Date:'}
+              </label>
+              <input
+                type="date"
+                value={tbAsOfDate}
+                onChange={(e) => setTbAsOfDate(e.target.value)}
+                className="px-2.5 py-1.5 border border-slate-200 rounded-xl font-mono font-semibold"
+              />
+              <button
+                type="button"
+                onClick={exportTrialBalancePdf}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-blue-700" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportTrialBalanceExcel}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Excel</span>
+              </button>
+            </div>
+          </div>
+
+          {/* KPI Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="font-bold text-slate-500">
+                {isBn ? 'মোট ডেবিট (Total Debit)' : 'Total Debit (DR)'}
+              </div>
+              <div className="mt-1.5 text-2xl font-black font-mono text-slate-900">
+                {formatCurrency(trialBalance.totalDebit, currency)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Assets · COGS · Expenses · Drawings
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="font-bold text-slate-500">
+                {isBn ? 'মোট ক্রেডিট (Total Credit)' : 'Total Credit (CR)'}
+              </div>
+              <div className="mt-1.5 text-2xl font-black font-mono text-blue-700">
+                {formatCurrency(trialBalance.totalCredit, currency)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Liabilities · Capital · Reserves · Income
+              </div>
+            </div>
+
+            <div
+              className={`rounded-2xl border p-4 ${
+                trialBalance.isBalanced
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-rose-50 border-rose-200'
+              }`}
+            >
+              <div className="flex items-center justify-between font-bold text-slate-800">
+                <span>{isBn ? 'ব্যালেন্স যাচাই' : 'Audit Balance Check'}</span>
+                <CheckCircle2
+                  className={`w-4 h-4 ${
+                    trialBalance.isBalanced ? 'text-emerald-600' : 'text-rose-600'
+                  }`}
+                />
+              </div>
+              <div
+                className={`mt-1.5 text-xl font-black font-mono ${
+                  trialBalance.isBalanced ? 'text-emerald-800' : 'text-rose-800'
+                }`}
+              >
+                {trialBalance.isBalanced
+                  ? isBn
+                    ? '১০০% সমান (DR = CR)'
+                    : 'BALANCED (DR = CR)'
+                  : `Diff: ${formatCurrency(trialBalance.difference, currency)}`}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-1">
+                Variance: {formatCurrency(trialBalance.difference, currency)}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="font-bold text-slate-500">
+                {isBn ? 'সক্রিয় অ্যাকাউন্ট হেড' : 'Active Ledger Accounts'}
+              </div>
+              <div className="mt-1.5 text-2xl font-black font-mono text-slate-900">
+                {trialBalance.activeAccountCount}{' '}
+                <span className="text-xs font-semibold text-slate-400">
+                  / {trialBalance.rows.length}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Net P&amp;L:{' '}
+                <span
+                  className={`font-mono font-bold ${
+                    trialBalance.netProfitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {trialBalance.netProfitLoss >= 0 ? '+' : ''}
+                  {formatCurrency(trialBalance.netProfitLoss, currency)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Group Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+            {trialBalance.groupSummaries.map((g) => (
+              <button
+                key={g.group}
+                type="button"
+                onClick={() =>
+                  setTbGroupFilter((prev) => (prev === g.group ? 'all' : g.group))
+                }
+                className={`text-left rounded-xl border p-3 transition-all cursor-pointer ${
+                  tbGroupFilter === g.group
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between font-bold">
+                  <span>{g.group}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                      tbGroupFilter === g.group
+                        ? 'bg-white/15 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {g.accountCount}
+                  </span>
+                </div>
+                <div className="mt-1.5 space-y-0.5 font-mono text-[11px]">
+                  <div className="flex justify-between">
+                    <span className={tbGroupFilter === g.group ? 'text-slate-300' : 'text-slate-500'}>
+                      DR:
+                    </span>
+                    <span className="font-bold">{formatCurrency(g.debit, currency)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className={tbGroupFilter === g.group ? 'text-slate-300' : 'text-slate-500'}>
+                      CR:
+                    </span>
+                    <span className="font-bold">{formatCurrency(g.credit, currency)}</span>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Trial Balance Ledger Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex flex-col md:flex-row gap-2.5 text-xs items-stretch md:items-center">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={tbSearch}
+                  onChange={(e) => setTbSearch(e.target.value)}
+                  placeholder="Search account code or ledger name..."
+                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-white"
+                />
+              </div>
+              <select
+                value={tbGroupFilter}
+                onChange={(e) => setTbGroupFilter(e.target.value as any)}
+                className="px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">All Account Groups</option>
+                <option value="Asset">Asset (1000s)</option>
+                <option value="Liability">Liability (2000s)</option>
+                <option value="Equity">Equity &amp; Reserves (3000s)</option>
+                <option value="Income">Income / Revenue (4000s)</option>
+                <option value="Expense">COGS &amp; Expenses (5000s)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setTbHideZeroRows((v) => !v)}
+                className={`px-3 py-2 rounded-xl border font-semibold cursor-pointer transition-colors ${
+                  tbHideZeroRows
+                    ? 'bg-blue-50 border-blue-200 text-blue-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {tbHideZeroRows
+                  ? isBn
+                    ? 'শূন্য ব্যালেন্স লুকানো'
+                    : 'Non-Zero Only'
+                  : isBn
+                  ? 'সব অ্যাকাউন্ট দেখানো হচ্ছে'
+                  : 'Showing All Accounts'}
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-900 text-white text-[11px] uppercase">
+                    <th className="py-3 px-4 w-24">Code</th>
+                    <th className="py-3 px-4">Account Head / General Ledger</th>
+                    <th className="py-3 px-4 w-28">Group</th>
+                    <th className="py-3 px-4 text-right w-40">Debit ({currency})</th>
+                    <th className="py-3 px-4 text-right w-40">Credit ({currency})</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleTrialBalanceRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-slate-500">
+                        No ledger accounts match the current filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleTrialBalanceRows.map((row) => (
+                      <tr key={`${row.code}-${row.accountName}`} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-bold text-slate-600">
+                          {row.code}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-semibold text-slate-900">{row.accountName}</div>
+                          {row.note && (
+                            <div className="text-[11px] text-slate-500">{row.note}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded text-[10.5px] font-bold uppercase ${
+                              row.accountGroup === 'Asset'
+                                ? 'bg-blue-50 text-blue-700'
+                                : row.accountGroup === 'Liability'
+                                ? 'bg-rose-50 text-rose-700'
+                                : row.accountGroup === 'Equity'
+                                ? 'bg-purple-50 text-purple-700'
+                                : row.accountGroup === 'Income'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {row.accountGroup}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
+                          {row.debit > 0 ? formatCurrency(row.debit, currency) : '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-blue-800">
+                          {row.credit > 0 ? formatCurrency(row.credit, currency) : '-'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                <tfoot>
+                  {(tbGroupFilter !== 'all' || tbSearch.trim() !== '') && (
+                    <tr className="bg-slate-100 text-slate-800 font-bold border-t border-slate-200">
+                      <td className="py-2.5 px-4" colSpan={3}>
+                        FILTERED SUBTOTAL ({visibleTrialBalanceRows.length} accounts)
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono">
+                        {formatCurrency(
+                          visibleTrialBalanceRows.reduce((s, r) => s + r.debit, 0),
+                          currency
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono">
+                        {formatCurrency(
+                          visibleTrialBalanceRows.reduce((s, r) => s + r.credit, 0),
+                          currency
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="bg-slate-900 text-white font-black text-sm">
+                    <td className="py-3.5 px-4" colSpan={3}>
+                      GRAND TOTAL (AS OF {trialBalance.asOfDate}) ·{' '}
+                      <span className={trialBalance.isBalanced ? 'text-emerald-300' : 'text-rose-300'}>
+                        {trialBalance.isBalanced ? 'BALANCED (DR = CR)' : 'UNBALANCED'}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-emerald-300">
+                      {formatCurrency(trialBalance.totalDebit, currency)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-amber-300">
+                      {formatCurrency(trialBalance.totalCredit, currency)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
           </div>
         </div>

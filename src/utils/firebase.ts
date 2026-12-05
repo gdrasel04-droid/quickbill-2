@@ -3727,16 +3727,13 @@ export async function syncFullRestore(backup: {
       const customLogo = getStoredCustomLogo(shopId);
       const baseDefaults = getDefaultBaseSettingsForShop(shopId);
       const rawBackupLogo = typeof backup.settings.logoUrl === 'string' ? backup.settings.logoUrl.trim() : '';
-      const sanitizedBackupLogo =
-        shopId !== DEFAULT_MAIN_SHOP_ID && rawBackupLogo === '/logo.jpg' ? '' : rawBackupLogo;
       finalSettings = {
         ...backup.settings,
         logoUrl:
-          sanitizedBackupLogo &&
-          sanitizedBackupLogo !== '/logo.jpg' &&
-          sanitizedBackupLogo !== '/quick-bill-logo.png'
-            ? sanitizedBackupLogo
-            : customLogo || sanitizedBackupLogo || baseDefaults.logoUrl || (shopId === DEFAULT_MAIN_SHOP_ID ? DEFAULT_SHOP_SETTINGS.logoUrl : '/quick-bill-logo.png'),
+          rawBackupLogo ||
+          customLogo ||
+          baseDefaults.logoUrl ||
+          (shopId === DEFAULT_MAIN_SHOP_ID ? DEFAULT_SHOP_SETTINGS.logoUrl : '/quick-bill-logo.png'),
         updatedAt: new Date().toISOString(),
       };
     }

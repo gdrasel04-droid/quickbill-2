@@ -46,6 +46,7 @@ import {
   SaleOrder,
   CreditDebitNote,
   PartyPaymentRecord,
+  ShopTenant,
 } from '../types';
 import { downloadBackupFile, parseAndValidateBackup, BackupValidationResult } from '../utils/backup';
 import { formatCurrency, formatDateTime } from '../utils/helpers';
@@ -58,6 +59,7 @@ interface BackupRestoreModalProps {
   inventory: InventoryItem[];
   invoices: Invoice[];
   settings: ShopSettings;
+  activeShop?: ShopTenant | null;
   expenses?: ShopExpense[];
   balanceTransfers?: BalanceTransferRecord[];
   balancePools?: BalanceTransferPools;
@@ -119,6 +121,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   inventory,
   invoices,
   settings,
+  activeShop = null,
   expenses = [],
   balanceTransfers = [],
   balancePools,
@@ -166,9 +169,19 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Calculate live snapshot stats
+  // Calculate live snapshot stats & complete shop profile for export
   const totalUnits = inventory.reduce((sum, item) => sum + (item.stockQuantity || 0), 0);
   const totalSales = invoices.reduce((sum, inv) => sum + (inv.total || 0), 0);
+  const effectiveExportSettings: ShopSettings = {
+    ...settings,
+    shopName: (settings.shopName || activeShop?.shopName || '').trim(),
+    address: (settings.address || activeShop?.address || '').trim(),
+    phone: (settings.phone || activeShop?.phone || '').trim(),
+    crNumber: settings.crNumber || activeShop?.crNumber || '',
+    tinNumber: settings.tinNumber || activeShop?.tinNumber || '',
+    vatAccountNumber: settings.vatAccountNumber || activeShop?.vatAccountNumber || '',
+    currency: settings.currency || activeShop?.currency || 'BHD',
+  };
 
   // Handle Export
   const handleExport = () => {
@@ -176,7 +189,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       const { fileName, fileSizeKB } = downloadBackupFile(
         inventory,
         invoices,
-        settings,
+        effectiveExportSettings,
         expenses,
         balanceTransfers,
         balancePools,
@@ -394,10 +407,37 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
           {activeTab === 'export' && (
             <div className="space-y-5">
               {/* Snapshot Summary Cards */}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+              <div className="space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Current Database Snapshot
                 </h3>
+
+                {/* Shop Branding Included Preview */}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-3">
+                  <img
+                    src={effectiveExportSettings.logoUrl || '/quick-bill-logo.png'}
+                    alt={effectiveExportSettings.shopName || 'Shop Logo'}
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold text-slate-900 truncate">
+                      {effectiveExportSettings.shopName || 'Shop'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {effectiveExportSettings.address || 'No address set'}
+                    </div>
+                    {effectiveExportSettings.phone && (
+                      <div className="text-[10.5px] text-slate-400 font-mono truncate">
+                        {effectiveExportSettings.phone}
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                    Logo &amp; Info Included
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-3 gap-3">
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
                     <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-1">
@@ -579,6 +619,29 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     )}
                   </div>
 
+                  {/* Shop Identity Preview (Logo, Name, Address) */}
+                  <div className="bg-white p-3 rounded-xl border border-emerald-200/80 flex items-center gap-3">
+                    <img
+                      src={validationResult.summary.logoUrl || '/quick-bill-logo.png'}
+                      alt={validationResult.summary.shopName}
+                      className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-extrabold text-blue-950 text-xs truncate">
+                        {validationResult.summary.shopName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {validationResult.summary.shopAddress || 'No address in backup'}
+                      </div>
+                      {validationResult.summary.shopPhone && (
+                        <div className="text-[10.5px] text-slate-400 font-mono truncate">
+                          {validationResult.summary.shopPhone}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Summary Metric Badges */}
                   <div className="grid grid-cols-3 gap-2 text-center text-xs">
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200">
@@ -600,12 +663,12 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     </div>
 
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-slate-500 block text-[10px]">Shop Name</span>
+                      <span className="text-slate-500 block text-[10px]">Shop Currency</span>
                       <span className="font-bold text-blue-900 text-xs truncate block">
-                        {validationResult.summary.shopName}
-                      </span>
-                      <span className="text-[10px] text-slate-400 block font-mono">
                         {validationResult.summary.currency}
+                      </span>
+                      <span className="text-[10px] text-emerald-700 block font-semibold">
+                        {validationResult.summary.hasCustomLogo ? 'Custom Logo' : 'Standard Logo'}
                       </span>
                     </div>
                   </div>

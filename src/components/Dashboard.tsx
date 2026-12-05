@@ -14,13 +14,7 @@ import {
   Smartphone,
   ChevronRight,
   Filter,
-  Download,
-  Upload,
-  Database,
   ShieldCheck,
-  CheckCircle2,
-  HardDrive,
-  X,
   Send,
   Coins,
   Repeat,
@@ -93,10 +87,8 @@ interface DashboardProps {
   onNewSale?: () => void;
   onRestockItem: (item: InventoryItem) => void;
   onOpenAddStock: () => void;
-  onOpenBackupRestore?: () => void;
   onRefreshApp?: () => void;
   canViewProfitCost?: boolean;
-  canManageBackup?: boolean;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -115,10 +107,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onViewInvoice,
   onRestockItem,
   onOpenAddStock,
-  onOpenBackupRestore,
   onRefreshApp,
   canViewProfitCost = true,
-  canManageBackup = true,
 }) => {
   const handleRefresh = () => {
     if (onRefreshApp) {
@@ -127,11 +117,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       window.location.reload();
     }
   };
-  // Export notice state
-  const [quickExportNotice, setQuickExportNotice] = useState<{
-    fileName: string;
-    fileSizeKB: number;
-  } | null>(null);
 
   // Live system date tracker (reflects device's local clock in real-time)
   const [currentSystemDate, setCurrentSystemDate] = useState<Date>(() => new Date());
@@ -631,18 +616,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const fullYearButtonLabel = useMemo(() => {
     return `Full Year ${currentYear}`;
   }, [currentYear]);
-
-  const handleQuickExport = () => {
-    try {
-      const { fileName, fileSizeKB } = downloadBackupFile(inventory, invoices, settings);
-      setQuickExportNotice({ fileName, fileSizeKB });
-      setTimeout(() => {
-        setQuickExportNotice(null);
-      }, 7000);
-    } catch (err: any) {
-      void rsAlert(`Export failed: ${err?.message || 'Unknown error'}`, 'Export Error');
-    }
-  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -1560,77 +1533,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
           language={language}
           titlePrefix={language === 'bn' ? 'দোকানের' : 'Shop'}
         />
-      )}
-
-      {/* Shop Data Backup & Restore Card */}
-      {canManageBackup && (
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-800 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-md shadow-blue-500/30 shrink-0">
-              <Database className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-white tracking-wide">
-                  Backup & Restore Shop Data
-                </h3>
-                <span className="text-[10.5px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-emerald-400" /> 100% Offline Safe
-                </span>
-                <span className="text-[10.5px] bg-blue-500/20 text-blue-300 border border-blue-400/30 font-semibold px-2 py-0.5 rounded-full">
-                  JSON Format
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Download a complete backup of all products ({inventory.length} models, {totalStockUnits} units), {invoices.length} invoices, and shop settings, or restore from a previous file.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleQuickExport}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-600/30 transition-all cursor-pointer hover:shadow"
-              title="Download backup file to your computer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export Backup</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenBackupRestore}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 hover:text-white border border-slate-700 font-bold text-xs transition-all cursor-pointer"
-              title="Open Backup & Restore tool to upload or restore file"
-            >
-              <Upload className="w-4 h-4 text-emerald-400" />
-              <span>Import Backup</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Quick Export Feedback Toast */}
-        {quickExportNotice && (
-          <div className="p-3 rounded-xl bg-emerald-950/80 border border-emerald-700/60 text-emerald-200 text-xs flex items-center justify-between gap-3 transition-all animate-in fade-in">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <div>
-                <span className="font-bold">Backup Downloaded: </span>
-                <span className="font-mono text-emerald-300 font-medium">{quickExportNotice.fileName}</span>
-                <span className="text-emerald-400/80 ml-2">({quickExportNotice.fileSizeKB} KB)</span>
-              </div>
-            </div>
-            <button
-              onClick={() => setQuickExportNotice(null)}
-              className="text-emerald-400 hover:text-white cursor-pointer p-0.5"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
       )}
 
       {/* Two Column Layout: Low Stock Alerts + Recent Invoices */}

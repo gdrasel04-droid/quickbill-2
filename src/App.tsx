@@ -7722,15 +7722,54 @@ export default function App() {
   ) => {
     clearDeletedIds();
 
+    const nowIso = new Date().toISOString();
+    const finalRestoredSettings: ShopSettings | undefined = restoredSettings
+      ? {
+          ...restoredSettings,
+          updatedAt: nowIso,
+        }
+      : undefined;
+
     setInventory(restoredInventory);
     saveStoredInventory(restoredInventory);
 
     setInvoices(restoredInvoices);
     saveStoredInvoices(restoredInvoices);
 
-    if (restoredSettings) {
-      setSettings(restoredSettings);
-      saveStoredSettings(restoredSettings);
+    let restoredTenantForSync: ShopTenant | null = null;
+    if (finalRestoredSettings) {
+      lastLocalSettingsSaveRef.current = { shopId: activeShopId, ts: Date.now() };
+      settingsRef.current = finalRestoredSettings;
+      if (
+        finalRestoredSettings.language &&
+        (finalRestoredSettings.language === 'en' || finalRestoredSettings.language === 'bn')
+      ) {
+        setLanguage(finalRestoredSettings.language);
+        saveStoredLanguage(finalRestoredSettings.language);
+      }
+      setSettings(finalRestoredSettings);
+      saveStoredSettings(finalRestoredSettings);
+
+      const currentShopTenant = shops.find((s) => s.id === activeShopId);
+      if (currentShopTenant) {
+        restoredTenantForSync = {
+          ...currentShopTenant,
+          shopName: finalRestoredSettings.shopName || currentShopTenant.shopName,
+          phone: finalRestoredSettings.phone ?? currentShopTenant.phone,
+          address: finalRestoredSettings.address ?? currentShopTenant.address,
+          country: finalRestoredSettings.country ?? currentShopTenant.country,
+          crNumber: finalRestoredSettings.crNumber ?? currentShopTenant.crNumber,
+          tinNumber: finalRestoredSettings.tinNumber ?? currentShopTenant.tinNumber,
+          vatAccountNumber: finalRestoredSettings.vatAccountNumber ?? currentShopTenant.vatAccountNumber,
+          currency: finalRestoredSettings.currency || currentShopTenant.currency,
+          updatedAt: nowIso,
+        };
+        setShops((prev) => {
+          const nextShops = prev.map((s) => (s.id === activeShopId ? restoredTenantForSync! : s));
+          saveStoredShopTenants(nextShops);
+          return nextShops;
+        });
+      }
     }
 
     if (restoredExpenses) {
@@ -7859,7 +7898,7 @@ export default function App() {
       await syncFullRestore({
         inventory: restoredInventory,
         invoices: restoredInvoices,
-        settings: restoredSettings,
+        settings: finalRestoredSettings || restoredSettings,
         expenses: restoredExpenses,
         balanceTransfers: restoredTransfers,
         balancePools: restoredPools,
@@ -7885,10 +7924,23 @@ export default function App() {
         creditDebitNotes: restoredCreditDebitNotes,
         partyPayments: restoredPartyPayments,
       });
+      if (finalRestoredSettings) {
+        await syncPublicShopBranding(
+          activeShopId,
+          finalRestoredSettings.shopName,
+          finalRestoredSettings.logoUrl
+        );
+      }
+      if (restoredTenantForSync) {
+        await syncSaveShopTenant(restoredTenantForSync);
+      }
       setIsCloudSynced(true);
       setLastSyncTime(new Date());
     } catch (err) {
       console.error('[Firebase Restore Sync Error]', err);
+      if (finalRestoredSettings) {
+        void syncSaveSettings(finalRestoredSettings).catch(() => {});
+      }
     }
   };
 
@@ -8352,10 +8404,8 @@ export default function App() {
                 setCurrentTab('inventory');
                 setIsAddStockOpen(true);
               }}
-              onOpenBackupRestore={() => setIsBackupModalOpen(true)}
               onRefreshApp={handleRefreshApp}
               canViewProfitCost={actionPermissions.canViewProfitCost}
-              canManageBackup={actionPermissions.canManageBackup}
             />
           )}
 
@@ -8971,6 +9021,7 @@ export default function App() {
         inventory={inventory}
         invoices={invoices}
         settings={settings}
+        activeShop={activeShop}
         expenses={expenses}
         balanceTransfers={balanceTransfers}
         balancePools={balancePools}
